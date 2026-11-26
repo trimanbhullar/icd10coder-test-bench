@@ -764,7 +764,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.6.4", build: "a94b894bb112" };
+const APP = { version: "1.7.0", build: "89cb344d0510" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1651,6 +1651,7 @@ async function addSheet(file) {
   }
 }
 async function exportXlsx() {
+  await loadHcc();
   const items = pdfs.filter((x) => x.result);
   if (!items.length) { toast("No results yet.", "err"); return; }
   let X;
@@ -1664,7 +1665,7 @@ async function exportXlsx() {
   const only = new Set(items.map((x) => x.sheet || "")).size === 1 ? sheets[items[0].sheet] : null;  // all from one spreadsheet: keep its columns
   const plain = (list) => list.map((k) => k.code.replace(".", "")).join(", ");
   const results = [[...(only ? only.header : ["filename", "ocr_text"]), "icd_codes", "icd_code_count", "suggested_icd_codes", "Codes from the assessment and plan", "Suggested codes from the rest of the note",
-                    "Possible conditions (not codes)", "Checked by a tester", "Tester's changes", "Codes the tester added", "Tester's comment"]];
+                    "Possible conditions (not codes)", "HCC Codes Identified (CMS-HCC V28)", "Checked by a tester", "Tester's changes", "Codes the tester added", "Tester's comment"]];
   const perCode = [["Note", "Part", "Code", "Description", "Diagnosis", "From the note", "Please check", "Tester"]];
   const perPoss = [["Note", "Possible condition (not a code)", "From the note", "Why it's listed", "Tester"]];
   for (const x of items) {
@@ -1673,6 +1674,7 @@ async function exportXlsx() {
     const list = (part) => codes.filter((k) => (k.part === "history") === part).map((k) => `${k.code} ${k.description}`).join("\n");
     const visit = codes.filter((k) => k.part !== "history");
     results.push([...base, plain(visit), visit.length, plain(codes.filter((k) => k.part === "history")), list(false), list(true), (x.result.possible_conditions || []).map((q) => q.condition).join("\n"),
+      (hccFound(codes) || []).map((h) => `HCC ${h.hcc} ${h.label}: ${h.codes.map((k) => k.code).join(", ")}`).join("\n"),
       x.state === "done" ? "Yes" : "No", codes.filter((k) => said(x, k) && said(x, k) !== "correct").map((k) => `${k.code}: ${said(x, k)}`).join("\n"),
       (c.missed || []).map((m) => `${m.code} ${m.title || ""}: ${m.reason || ""}`).join("\n"), c.comment || ""]);
     for (const k of codes) perCode.push([label, k.part === "history" ? "Suggested from the rest of the note" : "Assessment and plan", k.code, k.description,
@@ -1682,7 +1684,7 @@ async function exportXlsx() {
   }
   const book = X.utils.book_new();
   const add = (name, rows, widths) => { const ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map((w) => ({ wch: w })); X.utils.book_append_sheet(book, ws, name); };
-  add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 12, 40, 34, 30]);
+  add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 44, 12, 40, 34, 30]);
   add("Codes", perCode, [28, 24, 10, 44, 30, 50, 40, 36]);
   add("Possible conditions", perPoss, [28, 34, 50, 50, 22]);
   X.writeFile(book, `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -1756,6 +1758,50 @@ $("#pdf-q").onclick = async (e) => {
 }
 
 // ---------------------------------------------------------------- the code list (for checking codes typed by testers)
+
+// ---------------------------------------------------------------- HCC Codes Identified (CMS risk adjustment categories)
+
+let HCC = null;
+async function loadHcc() {
+  if (HCC) return HCC;
+  try { HCC = await (await fetch("hcc.json")).json(); } catch { HCC = null; }
+  return HCC;
+}
+loadHcc().then(() => { if (typeof cur !== "undefined" && cur) renderResult(); });
+const HCC_MODELS = [["v28", "CMS-HCC V28"], ["v24", "CMS-HCC V24"], ["rx", "RxHCC V08"]];
+// the HCCs a note's codes map to, each with the codes behind it; null while the table hasn't loaded
+function hccFound(codes, model = "v28") {
+  if (!HCC) return null;
+  const found = new Map();
+  for (const k of codes) {
+    for (const n of HCC.codes[String(k.code).replace(".", "").toUpperCase()]?.[model] || []) {
+      const h = found.get(n) || { hcc: n, label: HCC.models[model]?.labels[n] || "", codes: [] };
+      if (!h.codes.some((x) => x.code === k.code)) h.codes.push(k);
+      found.set(n, h);
+    }
+  }
+  return [...found.values()];
+}
+const hccName = (model) => model === "rx" ? "RxHCC" : "HCC";
+function hccCard(codes) {
+  const main = hccFound(codes);
+  const row = (model) => (h) => `<li><span class="pill accent">${hccName(model)} ${h.hcc}</span><span class="grow"><b>${esc(h.label)}</b>
+      <span class="sub">from ${h.codes.map((k) => `${esc(k.code)}${k.part === "history" ? " (suggested)" : ""}`).join(", ")}</span></span></li>`;
+  const body = main === null ? '<div class="empty">The HCC list couldn\'t load. Reload the page to try again.</div>'
+    : main.length ? `<ul class="item-list">${main.map(row("v28")).join("")}</ul>`
+    : '<div class="empty">None of this note\'s codes map to an HCC.</div>';
+  const others = main === null ? "" : HCC_MODELS.slice(1).map(([m, name]) => {
+    const list = hccFound(codes, m);
+    return `<h3>${name} (${list.length})</h3>${list.length ? `<ul class="item-list">${list.map(row(m)).join("")}</ul>` : '<div class="sub">None.</div>'}`;
+  }).join("");
+  return `<div class="card hcc-card">
+      <div class="card-head"><h2>HCC Codes Identified</h2>
+        <span class="sub">The CMS-HCC V28 categories (Medicare risk adjustment) that the codes in steps 2 and 3 map to. For information only: there's nothing to check here.</span>
+        <span class="right"><span class="pill">CMS-HCC V28</span></span></div>
+      ${body}
+      ${others ? `<details class="fold"><summary>Other HCC models</summary>${others}<p class="sub">From the CMS ICD-10 to HCC mapping. When two HCCs of one family appear, CMS counts only the more severe one; that isn't applied here.</p></details>` : ""}
+    </div>`;
+}
 
 let CODES = null;
 async function loadCodes() {
@@ -2057,6 +2103,8 @@ function renderResult() {
       <div class="codes">${extra.map(codeCard).join("") || `<div class="empty">${split ? "Nothing more to suggest from the rest of this note." : "This note's codes are all listed in step 2."}</div>`}</div>
     </div>
 
+    ${hccCard(codes)}
+
     <div class="card" data-step="4">
       <div class="card-head"><h2><span class="step">4</span>Possible conditions to ask the doctor about</h2>
         <span class="sub">The note's facts point to these, but the doctor didn't write the diagnosis. Is each one worth asking the doctor about?</span></div>
@@ -2290,6 +2338,7 @@ function reportData(list) {
         code: x.code, description: x.description, condition: x.condition, reason: x.reason, confidence: x.confidence,
         needs_review: !!x.needs_review, review_reasons: x.review_reasons || [], written: x.written || [], evidence: x.evidence || [],
         verdict: c.reviews[x.code]?.verdict || "correct", replace_with: c.reviews[x.code]?.with || null, tester_reason: c.reviews[x.code]?.reason || null })),
+      hcc_identified: Object.fromEntries(HCC_MODELS.map(([m]) => [m, (hccFound(c.result.codes || [], m) || []).map((h) => ({ hcc: h.hcc, label: h.label, codes: h.codes.map((k) => k.code) }))])),
       missed: c.missed, possible_conditions: (c.result.possible_conditions || []).map((x, i) => ({ ...x, tester: c.possReviews?.[i] || null })),
       not_coded: c.result.not_coded || [], code_set: c.result.code_set,
     })),
@@ -2338,6 +2387,12 @@ function reportMarkdown(list) {
   if (poss.length) {
     out.push(`| Note | Possible condition | From the note | Tester |`, `|---|---|---|---|`);
     poss.forEach((x) => out.push(`| ${x.case} | ${mdCell(x.condition)} | ${mdCell((x.indicators || []).join(" / "))} | ${x.tester === "ask" ? "worth asking" : x.tester === "no" ? "not worth asking" : "(not answered)"} |`));
+  } else out.push("None.");
+  const hccs = d.cases.flatMap((c) => (c.hcc_identified?.v28 || []).map((h) => ({ ...h, case: c.case })));
+  out.push("", `## HCC Codes Identified: CMS-HCC V28 (${hccs.length})`, "", "The risk adjustment categories the coder's codes map to. For information; not counted in accuracy.", "");
+  if (hccs.length) {
+    out.push(`| Note | HCC | Description | From the codes |`, `|---|---|---|---|`);
+    hccs.forEach((h) => out.push(`| ${h.case} | ${h.hcc} | ${mdCell(h.label)} | ${h.codes.join(", ")} |`));
   } else out.push("None.");
   out.push("", `## Notes`, "");
   d.cases.forEach((c) => {

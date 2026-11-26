@@ -117,6 +117,7 @@
   .pill.warn { color: var(--warning); background: var(--warn-wash); }
   .pill.bad { color: var(--critical); background: var(--crit-wash); }
   .pill.accent { color: var(--accent); background: var(--accent-wash); }
+  .hcc-card li.not-counted b { color: var(--muted); font-weight: 500; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
   .dot.on { background: var(--good); } .dot.bad { background: var(--critical); }
   code, .mono { font-family: var(--mono); }
@@ -764,7 +765,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.7.0", build: "89cb344d0510" };
+const APP = { version: "1.8.0", build: "0e420aeaba72" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1674,7 +1675,7 @@ async function exportXlsx() {
     const list = (part) => codes.filter((k) => (k.part === "history") === part).map((k) => `${k.code} ${k.description}`).join("\n");
     const visit = codes.filter((k) => k.part !== "history");
     results.push([...base, plain(visit), visit.length, plain(codes.filter((k) => k.part === "history")), list(false), list(true), (x.result.possible_conditions || []).map((q) => q.condition).join("\n"),
-      (hccFound(codes) || []).map((h) => `HCC ${h.hcc} ${h.label}: ${h.codes.map((k) => k.code).join(", ")}`).join("\n"),
+      (hccFound(codes) || []).map((h) => `HCC ${h.hcc} ${h.label}: ${h.codes.map((k) => k.code).join(", ")}${h.counted ? "" : h.under ? ` (not counted: HCC ${h.under} is more severe)` : " (not counted without heart failure)"}`).join("\n"),
       x.state === "done" ? "Yes" : "No", codes.filter((k) => said(x, k) && said(x, k) !== "correct").map((k) => `${k.code}: ${said(x, k)}`).join("\n"),
       (c.missed || []).map((m) => `${m.code} ${m.title || ""}: ${m.reason || ""}`).join("\n"), c.comment || ""]);
     for (const k of codes) perCode.push([label, k.part === "history" ? "Suggested from the rest of the note" : "Assessment and plan", k.code, k.description,
@@ -1768,25 +1769,49 @@ async function loadHcc() {
   return HCC;
 }
 loadHcc().then(() => { if (typeof cur !== "undefined" && cur) renderResult(); });
-const HCC_MODELS = [["v28", "CMS-HCC V28"], ["v24", "CMS-HCC V24"], ["rx", "RxHCC V08"]];
-// the HCCs a note's codes map to, each with the codes behind it; null while the table hasn't loaded
+const HCC_MODELS = [["v28", "CMS-HCC V28"], ["v24", "CMS-HCC ESRD V24"], ["rx", "RxHCC V08"]];
+const hccKey = (code) => String(code).replace(".", "").toUpperCase();
+// the HCCs a note's codes map to, each with the codes behind it, and CMS's hierarchy applied: an HCC outranked by a more
+// severe one of its family has counted false and under = that HCC; V28 HCC 223 needs heart failure beside it (needs).
+// null while the table hasn't loaded.
 function hccFound(codes, model = "v28") {
   if (!HCC) return null;
-  const found = new Map();
+  const m = HCC.models[model] || {}, found = new Map();
   for (const k of codes) {
-    for (const n of HCC.codes[String(k.code).replace(".", "").toUpperCase()]?.[model] || []) {
-      const h = found.get(n) || { hcc: n, label: HCC.models[model]?.labels[n] || "", codes: [] };
+    for (const n of HCC.codes[hccKey(k.code)]?.[model] || []) {
+      const h = found.get(n) || { hcc: n, label: m.labels?.[n] || "", codes: [], counted: true, under: null, needs: null };
       if (!h.codes.some((x) => x.code === k.code)) h.codes.push(k);
       found.set(n, h);
     }
   }
+  for (const h of found.values()) {
+    const need = m.requires?.[h.hcc];
+    if (need && !need.some((x) => found.has(x))) { h.counted = false; h.needs = need; }
+  }
+  const live = [...found.values()].filter((h) => h.counted).map((h) => h.hcc);
+  const outranks = (g, n) => (m.hierarchy?.[g] || []).includes(n);
+  for (const n of live) {
+    const over = live.filter((g) => outranks(g, n));
+    if (over.length) {
+      const h = found.get(n);
+      h.counted = false;
+      h.under = over.find((g) => !live.some((x) => outranks(x, g))) ?? over[0];
+    }
+  }
   return [...found.values()];
 }
+const hccFrom = (code) => HCC?.provisional?.[hccKey(code)] || null;  // a new FY2027 code CMS hasn't mapped yet
 const hccName = (model) => model === "rx" ? "RxHCC" : "HCC";
+function hccWhy(model, h) {
+  if (h.under) return `Not counted: ${hccName(model)} ${h.under} is the more severe of this family, and CMS counts only that one.`;
+  if (h.needs) return `Not counted: CMS counts it only beside heart failure (HCC ${h.needs.join(", ")}).`;
+  return "";
+}
 function hccCard(codes) {
   const main = hccFound(codes);
-  const row = (model) => (h) => `<li><span class="pill accent">${hccName(model)} ${h.hcc}</span><span class="grow"><b>${esc(h.label)}</b>
-      <span class="sub">from ${h.codes.map((k) => `${esc(k.code)}${k.part === "history" ? " (suggested)" : ""}`).join(", ")}</span></span></li>`;
+  const row = (model) => (h) => `<li${h.counted ? "" : ' class="not-counted"'}><span class="pill${h.counted ? " accent" : ""}">${hccName(model)} ${h.hcc}</span><span class="grow"><b>${esc(h.label)}</b>
+      <span class="sub">from ${h.codes.map((k) => `${esc(k.code)}${k.part === "history" ? " (suggested)" : ""}${hccFrom(k.code) ? ` (provisional: new in FY2027, CMS hasn't mapped it yet; from ${esc(hccFrom(k.code).join(", "))})` : ""}`).join(", ")}</span>
+      ${h.counted ? "" : `<div class="sub">${esc(hccWhy(model, h))}</div>`}</span></li>`;
   const body = main === null ? '<div class="empty">The HCC list couldn\'t load. Reload the page to try again.</div>'
     : main.length ? `<ul class="item-list">${main.map(row("v28")).join("")}</ul>`
     : '<div class="empty">None of this note\'s codes map to an HCC.</div>';
@@ -1799,7 +1824,7 @@ function hccCard(codes) {
         <span class="sub">The CMS-HCC V28 categories (Medicare risk adjustment) that the codes in steps 2 and 3 map to. For information only: there's nothing to check here.</span>
         <span class="right"><span class="pill">CMS-HCC V28</span></span></div>
       ${body}
-      ${others ? `<details class="fold"><summary>Other HCC models</summary>${others}<p class="sub">From the CMS ICD-10 to HCC mapping. When two HCCs of one family appear, CMS counts only the more severe one; that isn't applied here.</p></details>` : ""}
+      ${others ? `<details class="fold"><summary>Other HCC models</summary>${others}<p class="sub">From CMS's 2027 ICD-10 to HCC mapping. When two HCCs of one family appear, CMS counts only the more severe one; that is shown. CMS's age and sex edits, which move a few codes for some patients, aren't applied.</p></details>` : ""}
     </div>`;
 }
 
@@ -2338,7 +2363,8 @@ function reportData(list) {
         code: x.code, description: x.description, condition: x.condition, reason: x.reason, confidence: x.confidence,
         needs_review: !!x.needs_review, review_reasons: x.review_reasons || [], written: x.written || [], evidence: x.evidence || [],
         verdict: c.reviews[x.code]?.verdict || "correct", replace_with: c.reviews[x.code]?.with || null, tester_reason: c.reviews[x.code]?.reason || null })),
-      hcc_identified: Object.fromEntries(HCC_MODELS.map(([m]) => [m, (hccFound(c.result.codes || [], m) || []).map((h) => ({ hcc: h.hcc, label: h.label, codes: h.codes.map((k) => k.code) }))])),
+      hcc_identified: Object.fromEntries(HCC_MODELS.map(([m]) => [m, (hccFound(c.result.codes || [], m) || []).map((h) => ({ hcc: h.hcc, label: h.label, codes: h.codes.map((k) => k.code), counted: h.counted, counted_under: h.under,
+        needs: h.needs, provisional: h.codes.filter((k) => hccFrom(k.code)).map((k) => k.code) }))])),
       missed: c.missed, possible_conditions: (c.result.possible_conditions || []).map((x, i) => ({ ...x, tester: c.possReviews?.[i] || null })),
       not_coded: c.result.not_coded || [], code_set: c.result.code_set,
     })),
@@ -2389,10 +2415,10 @@ function reportMarkdown(list) {
     poss.forEach((x) => out.push(`| ${x.case} | ${mdCell(x.condition)} | ${mdCell((x.indicators || []).join(" / "))} | ${x.tester === "ask" ? "worth asking" : x.tester === "no" ? "not worth asking" : "(not answered)"} |`));
   } else out.push("None.");
   const hccs = d.cases.flatMap((c) => (c.hcc_identified?.v28 || []).map((h) => ({ ...h, case: c.case })));
-  out.push("", `## HCC Codes Identified: CMS-HCC V28 (${hccs.length})`, "", "The risk adjustment categories the coder's codes map to. For information; not counted in accuracy.", "");
+  out.push("", `## HCC Codes Identified: CMS-HCC V28 (${hccs.length})`, "", "The risk adjustment categories the coder's codes map to, with CMS's hierarchy: when two of one family appear, only the more severe counts. For information; not counted in accuracy.", "");
   if (hccs.length) {
-    out.push(`| Note | HCC | Description | From the codes |`, `|---|---|---|---|`);
-    hccs.forEach((h) => out.push(`| ${h.case} | ${h.hcc} | ${mdCell(h.label)} | ${h.codes.join(", ")} |`));
+    out.push(`| Note | HCC | Description | From the codes | Counted |`, `|---|---|---|---|---|`);
+    hccs.forEach((h) => out.push(`| ${h.case} | ${h.hcc} | ${mdCell(h.label)} | ${h.codes.map((k) => h.provisional?.includes(k) ? `${k} (provisional, new in FY2027)` : k).join(", ")} | ${h.counted === false ? h.counted_under ? `no, HCC ${h.counted_under} is more severe` : "no, needs heart failure" : "yes"} |`));
   } else out.push("None.");
   out.push("", `## Notes`, "");
   d.cases.forEach((c) => {

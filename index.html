@@ -771,7 +771,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.10.0", build: "2e76dc55d437" };
+const APP = { version: "1.10.1", build: "d16e7ebd949a" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1689,7 +1689,10 @@ async function exportXlsx() {
       k.condition || "", cell((k.evidence || []).join(" / ")), k.needs_review ? (k.review_reasons || []).join(" / ") || "yes" : "", said(x, k)]);
     const md = x.result.metadata;
     if (md) {
-      for (const [k, f] of Object.entries({ ...(md.patient || {}), ...(md.encounter || {}) })) if (f && f.value != null && f.value !== "") perMeta.push([label, "Patient and visit", MD_FIELD[k] || k, k === "age" ? mdAge(f.value) : String(f.value), "", f.quote || ""]);
+      for (const k of [...MD_PATIENT, "date_of_service", "admission_date", "discharge_date"]) {  // the same rows every time
+        const f = (MD_PATIENT.includes(k) ? md.patient || {} : md.encounter || {})[k];
+        perMeta.push([label, "Patient", MD_FIELD[k] || k, mdHas(f) ? (k === "age" ? mdAge(f.value) : String(f.value)) : "not in the note", "", mdHas(f) ? f.quote || (f.from === "request" ? "(from the request)" : "") : ""]);
+      }
       for (const [key, title, cols] of MD_GROUPS) for (const r of md[key] || []) {
         const [first, second, ...rest] = cols.map(([c, , fn]) => fn ? fn(r[c]) : r[c] || "");
         perMeta.push([label, title, first, second, rest.filter(Boolean).join(" · "), r.quote || ""]);
@@ -1900,13 +1903,20 @@ const MD_GROUPS = [
   ["devices", "Devices and implants", [["device", "Device"], ["detail", "Detail"]]],
   ["care_plan", "Plan, follow-up and code status", [["kind", "What"], ["detail", "Detail"], ["date", "Date"]]],
 ];
-const mdAge = (a) => !a ? "" : a[0] === a[1] ? String(a[0]) : `${a[0]} or ${a[1]}`;
+const mdAge = (a) => a == null || a === "" ? "" : !Array.isArray(a) ? String(a) : a[0] === a[1] ? String(a[0]) : `${a[0]} or ${a[1]}`;  // one number, as written (1.0.9+); a range from 1.0.8
 const mdQuote = (q) => q ? `<button type="button" class="quote md-quote" title="Show this in the note" data-q="${esc(q)}">${esc(q)}</button>` : "";
-function metaCard(md) {
+// The patient block: the same rows in the same order every time, "not in the note" when the note doesn't say
+const MD_PATIENT = ["name", "age", "sex", "dob", "mrn", "account"];
+const mdHas = (f) => f && f.value != null && f.value !== "" && !(Array.isArray(f.value) && !f.value.length);
+const mdFrom = (f) => f.from === "request" ? '<span class="sub">from the request</span>' : f.from === "date of birth" ? '<span class="sub">from the date of birth</span>' : "";
+function metaCard(md, inpatient) {
   if (!md) return "";
-  const fields = Object.entries({ ...(md.patient || {}), ...(md.encounter || {}) }).filter(([, f]) => f && f.value != null && f.value !== "");
-  const facts = fields.length ? `<dl class="md-facts">${fields.map(([k, f]) => `<dt>${esc(MD_FIELD[k] || k)}</dt><dd>${esc(k === "age" ? mdAge(f.value) : String(f.value))}${f.quote ? ` ${mdQuote(f.quote)}` : ""}</dd>`).join("")}</dl>`
-    : '<div class="sub">The note gives no name, date of birth, MRN or visit dates.</div>';
+  const keys = [...MD_PATIENT.map((k) => [k, (md.patient || {})[k]]),
+    ["date_of_service", (md.encounter || {}).date_of_service],
+    ...["admission_date", "discharge_date"].filter((k) => inpatient || mdHas((md.encounter || {})[k])).map((k) => [k, md.encounter[k]])];
+  const facts = `<h3>Patient</h3><dl class="md-facts">${keys.map(([k, f]) => `<dt>${esc(MD_FIELD[k] || k)}</dt><dd>${mdHas(f)
+    ? `${esc(k === "age" ? mdAge(f.value) : String(f.value))}${f.quote ? ` ${mdQuote(f.quote)}` : ""} ${mdFrom(f)}`
+    : '<span class="sub">not in the note</span>'}</dd>`).join("")}</dl>`;
   const groups = MD_GROUPS.map(([key, title, cols]) => {
     const rows = md[key] || [];
     if (!rows.length) return `<h3>${title} <span class="sub">none found</span></h3>`;
@@ -2227,7 +2237,7 @@ function renderResult() {
 
     ${hccCard(codes, hccPatient(res))}
 
-    ${metaCard(res.metadata)}
+    ${metaCard(res.metadata, res.setting === "inpatient")}
 
     <div class="card" data-step="4">
       <div class="card-head"><h2><span class="step">4</span>Possible conditions to ask the doctor about</h2>

@@ -118,6 +118,12 @@
   .pill.bad { color: var(--critical); background: var(--crit-wash); }
   .pill.accent { color: var(--accent); background: var(--accent-wash); }
   .hcc-card li.not-counted b { color: var(--muted); font-weight: 500; }
+  .md-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0 4px; font-size: 13.5px; }
+  .md-facts dt { color: var(--muted); font-size: 12.5px; padding-top: 2px; }
+  .md-facts dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .md-card h3 { font-size: 14px; margin: 16px 0 4px; } .md-card h3 .sub { font-weight: 400; }
+  .md-card .md-group { margin-top: 10px; } .md-card td { font-size: 13px; }
+  button.quote.md-quote { width: auto; padding: 2px 8px; font-size: 12px; color: var(--text-2); background: transparent; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
   .dot.on { background: var(--good); } .dot.bad { background: var(--critical); }
   code, .mono { font-family: var(--mono); }
@@ -765,7 +771,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.9.0", build: "3845ff69a636" };
+const APP = { version: "1.10.0", build: "2e76dc55d437" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1392,7 +1398,7 @@ async function askCoder(note, scope, setting, signal) {
   const r = await fetch(coderApi() + "/chat/completions", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + coderKey() },
-    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope === "all" }),
+    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope === "all", metadata: scope === "all" }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -1669,6 +1675,7 @@ async function exportXlsx() {
                     "Possible conditions (not codes)", "HCC Codes Identified (CMS-HCC V28)", "Checked by a tester", "Tester's changes", "Codes the tester added", "Tester's comment"]];
   const perCode = [["Note", "Part", "Code", "Description", "Diagnosis", "From the note", "Please check", "Tester"]];
   const perPoss = [["Note", "Possible condition (not a code)", "From the note", "Why it's listed", "Tester"]];
+  const perMeta = [["Note", "Kind", "What", "Value", "Details", "From the note"]];
   for (const x of items) {
     const codes = x.result.codes || [], c = checks(x), label = x.name;
     const base = only ? only.header.map((_, i) => cell(i === only.noteCol ? x.text : x.cells?.[i])) : [label, cell(x.text)];
@@ -1680,6 +1687,14 @@ async function exportXlsx() {
       (c.missed || []).map((m) => `${m.code} ${m.title || ""}: ${m.reason || ""}`).join("\n"), c.comment || ""]);
     for (const k of codes) perCode.push([label, k.part === "history" ? "Suggested from the rest of the note" : "Assessment and plan", k.code, k.description,
       k.condition || "", cell((k.evidence || []).join(" / ")), k.needs_review ? (k.review_reasons || []).join(" / ") || "yes" : "", said(x, k)]);
+    const md = x.result.metadata;
+    if (md) {
+      for (const [k, f] of Object.entries({ ...(md.patient || {}), ...(md.encounter || {}) })) if (f && f.value != null && f.value !== "") perMeta.push([label, "Patient and visit", MD_FIELD[k] || k, k === "age" ? mdAge(f.value) : String(f.value), "", f.quote || ""]);
+      for (const [key, title, cols] of MD_GROUPS) for (const r of md[key] || []) {
+        const [first, second, ...rest] = cols.map(([c, , fn]) => fn ? fn(r[c]) : r[c] || "");
+        perMeta.push([label, title, first, second, rest.filter(Boolean).join(" · "), r.quote || ""]);
+      }
+    }
     (x.result.possible_conditions || []).forEach((q, i) => perPoss.push([label, q.condition, cell((q.indicators || []).join(" / ")), q.why || "",
       { ask: "worth asking the doctor", no: "not worth asking" }[(c.possReviews || {})[i]] || ""]));
   }
@@ -1688,6 +1703,7 @@ async function exportXlsx() {
   add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 44, 12, 40, 34, 30]);
   add("Codes", perCode, [28, 24, 10, 44, 30, 50, 40, 36]);
   add("Possible conditions", perPoss, [28, 34, 50, 50, 22]);
+  if (perMeta.length > 1) add("Medical details", perMeta, [28, 20, 28, 24, 50, 60]);
   X.writeFile(book, `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`);
   toast("Results downloaded. Use de-identified notes only when you share the file.");
 }
@@ -1860,6 +1876,52 @@ function hccCard(codes, patient) {
         <span class="right"><span class="pill">CMS-HCC V28</span></span></div>
       ${body}
       ${others ? `<details class="fold"><summary>Other HCC models</summary>${others}<p class="sub">From CMS's 2027 ICD-10 to HCC mapping. When two HCCs of one family appear, CMS counts only the more severe one; that is shown. CMS's age and sex rules, which move a few codes for some patients, apply only when the note gives the patient's age and sex.</p></details>` : ""}
+    </div>`;
+}
+
+// ---------------------------------------------------------------- Medical details (the coder's "metadata")
+
+const MD_VITAL = { blood_pressure: "Blood pressure", heart_rate: "Heart rate", respiratory_rate: "Breathing rate", temperature: "Temperature",
+  oxygen_saturation: "Oxygen saturation", weight: "Weight", height: "Height", bmi: "BMI" };
+const MD_FIELD = { name: "Name", dob: "Date of birth", age: "Age", sex: "Sex", mrn: "MRN", account: "Account",
+  date_of_service: "Date of service", admission_date: "Admitted", discharge_date: "Discharged" };
+const MD_GROUPS = [
+  ["visit", "The visit", [["field", "What"], ["value", "Value"]]],
+  ["vitals", "Vitals", [["name", "Vital", (v) => MD_VITAL[v] || v], ["value", "Value"], ["unit", "Unit"], ["date", "Date"]]],
+  ["labs", "Labs", [["test", "Test"], ["value", "Result"], ["unit", "Unit"], ["flag", "Flag"], ["reference_range", "Normal range"], ["date", "Date"]]],
+  ["imaging", "Imaging and tests", [["study", "Study"], ["body_part", "Body part"], ["date", "Date"], ["findings", "Findings"], ["impression", "Impression"]]],
+  ["procedures", "Procedures", [["name", "Procedure"], ["date", "Date"], ["status", "Status"]]],
+  ["medications", "Medications", [["name", "Medication"], ["dose", "Dose"], ["route", "Route"], ["frequency", "How often"], ["status", "Status"]]],
+  ["allergies", "Allergies", [["substance", "Allergy"], ["reaction", "Reaction"]]],
+  ["immunizations", "Immunizations", [["vaccine", "Vaccine"], ["date", "Date"], ["status", "Status"]]],
+  ["providers", "Providers", [["name", "Name"], ["role", "Role"], ["specialty", "Specialty"], ["organization", "Organization"]]],
+  ["social_history", "Social history", [["item", "What"], ["detail", "Detail"]]],
+  ["family_history", "Family history", [["relative", "Relative"], ["condition", "Condition"]]],
+  ["devices", "Devices and implants", [["device", "Device"], ["detail", "Detail"]]],
+  ["care_plan", "Plan, follow-up and code status", [["kind", "What"], ["detail", "Detail"], ["date", "Date"]]],
+];
+const mdAge = (a) => !a ? "" : a[0] === a[1] ? String(a[0]) : `${a[0]} or ${a[1]}`;
+const mdQuote = (q) => q ? `<button type="button" class="quote md-quote" title="Show this in the note" data-q="${esc(q)}">${esc(q)}</button>` : "";
+function metaCard(md) {
+  if (!md) return "";
+  const fields = Object.entries({ ...(md.patient || {}), ...(md.encounter || {}) }).filter(([, f]) => f && f.value != null && f.value !== "");
+  const facts = fields.length ? `<dl class="md-facts">${fields.map(([k, f]) => `<dt>${esc(MD_FIELD[k] || k)}</dt><dd>${esc(k === "age" ? mdAge(f.value) : String(f.value))}${f.quote ? ` ${mdQuote(f.quote)}` : ""}</dd>`).join("")}</dl>`
+    : '<div class="sub">The note gives no name, date of birth, MRN or visit dates.</div>';
+  const groups = MD_GROUPS.map(([key, title, cols]) => {
+    const rows = md[key] || [];
+    if (!rows.length) return `<h3>${title} <span class="sub">none found</span></h3>`;
+    const used = cols.filter(([c], i) => i === 0 || rows.some((r) => r[c]));
+    return `<details class="fold md-group" ${rows.length <= 12 ? "open" : ""}><summary>${title} (${rows.length})</summary>
+      <div class="table-wrap"><table><thead><tr>${used.map(([, h]) => `<th>${h}</th>`).join("")}<th>From the note</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>${used.map(([c, , f]) => `<td>${esc(f ? f(r[c]) : r[c] || "")}</td>`).join("")}<td>${mdQuote(r.quote)}</td></tr>`).join("")}</tbody></table></div></details>`;
+  }).join("");
+  const notes = [md.complete === false ? "Part of the note couldn't be read for details, so some may be missing." : "",
+    md.left_out_unquoted ? `${md.left_out_unquoted} item${md.left_out_unquoted === 1 ? " was" : "s were"} left out because the words weren't found in the note.` : ""].filter(Boolean);
+  return `<div class="card md-card">
+      <div class="card-head"><h2>Medical details</h2>
+        <span class="sub">What the note says about the patient, the visit, vitals, labs, imaging, procedures, medications, allergies, immunizations, providers, history, devices and the plan, as written. Anything the note does not say word for word is left out. For information only: there's nothing to check here. Click the words to find them in the note.</span></div>
+      ${facts}${groups}
+      ${notes.length ? `<p class="sub">${notes.join(" ")}</p>` : ""}
     </div>`;
 }
 
@@ -2164,6 +2226,8 @@ function renderResult() {
     </div>
 
     ${hccCard(codes, hccPatient(res))}
+
+    ${metaCard(res.metadata)}
 
     <div class="card" data-step="4">
       <div class="card-head"><h2><span class="step">4</span>Possible conditions to ask the doctor about</h2>

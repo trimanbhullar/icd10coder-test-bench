@@ -156,6 +156,16 @@
   .pdf-row.off { background: var(--crit-wash); border-left: 3px solid var(--critical); }
   .pdf-row.off .msg { flex: 1 1 300px; color: var(--text); font-weight: 600; font-size: inherit; }
   .pdf-row .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pdf-row .path { color: var(--text-2); }
+  .pdf-row.more { justify-content: center; }
+  .dz-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .q-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); }
+  .q-chip { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+  .q-chip:hover { border-color: var(--accent); }
+  .q-chip[aria-pressed="true"] { background: var(--accent-wash); border-color: var(--accent); font-weight: 600; }
+  .q-chip b { font-variant-numeric: tabular-nums; }
+  .q-progress { height: 6px; background: var(--border); }
+  .q-progress i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
   .card.dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .waiting { display: flex; gap: 12px; align-items: center; color: var(--text-2); }
   .spinner { width: 18px; height: 18px; border: 2px solid var(--accent-wash); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
@@ -647,9 +657,11 @@
           <path d="M12 6h16l10 10v26H12z" fill="var(--surface)"/><path d="M28 6v10h10"/>
           <g class="dz-arrow"><path d="M25 37V24M19.5 29.5L25 24l5.5 5.5" stroke="var(--rigel)"/></g>
         </svg>
-        <span class="dz-text"><b>Drop your note files here</b><span class="sub">PDF or text files (one note in each), or an Excel file (one note in each row). The codes are fetched for you.</span></span>
-        <label class="btn" for="pdf-input" tabindex="0" id="pdf-label">Choose files</label>
-        <input type="file" id="pdf-input" accept=".pdf,.txt,.md,.html,.htm,.xlsx,.xls,.csv,application/pdf,text/plain,text/markdown,text/html,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple hidden>
+        <span class="dz-text"><b>Drop your note files here</b><span class="sub">PDF, fax (TIFF), picture or text files (one note in each), or an Excel file (one note in each row). For a whole folder of documents and its subfolders, press <b>Choose a folder</b>. The codes are fetched for you.</span></span>
+        <span class="dz-btns"><button class="btn primary" type="button" id="folder-btn">Choose a folder</button>
+        <label class="btn" for="pdf-input" tabindex="0" id="pdf-label">Choose files</label></span>
+        <input type="file" id="pdf-input" accept=".pdf,.tif,.tiff,.png,.jpg,.jpeg,.txt,.md,.html,.htm,.xlsx,.xls,.csv,application/pdf,image/tiff,image/png,image/jpeg,text/plain,text/markdown,text/html,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple hidden>
+        <input type="file" id="folder-input" webkitdirectory multiple hidden>
       </div>
       <textarea id="note" spellcheck="false" placeholder="Or paste one note's text here…" aria-label="Paste a note"></textarea>
       <div class="paste-row"><button class="btn" id="add-pasted" type="button">Add this note</button></div>
@@ -771,7 +783,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.10.1", build: "d16e7ebd949a" };
+const APP = { version: "1.11.0", build: "317106b35d39" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1025,6 +1037,8 @@ $("#settings-dlg").addEventListener("close", () => {
     ocrUrl: normUrl($("#s-ocr-url").value), ocrKey: $("#s-ocr-key").value.trim(), ocrModel: $("#s-ocr-model").value };
   local.set("tb-settings", settings);
   if (offline) { setOffline(""); }  // a new server: try it rather than wait on the old one
+  ocrHold = ""; ocrWait = ""; ocrUntil = 0; coderUntil = 0;
+  if (scanReady()) sizeOcr();
   renderConn(); renderPdfs(); pump();
   toast("Settings saved.");
 });
@@ -1072,7 +1086,7 @@ $$("nav.tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)))
 
 // ---------------------------------------------------------------- PDFs: text in the browser, scans through an OCR server
 
-const SOURCE_LABEL = { pasted: "pasted text", sheet: "spreadsheet row", "file-text": "text file", "pdf-text": "PDF text", "pdf-claude": "scanned PDF, read by Claude", "pdf-ocr": "scanned PDF, read by the OCR server" };
+const SOURCE_LABEL = { pasted: "pasted text", sheet: "spreadsheet row", "file-text": "text file", "pdf-text": "PDF text", "pdf-claude": "scanned PDF, read by Claude", "pdf-ocr": "scanned PDF, read by the OCR server", "image-ocr": "fax or picture, read by the OCR server" };
 // word for word, in one fixed layout: the coder finds sections and list items by these marks, so the same kind of fax
 // must come out the same way every time (bold markup, used one way on one fax and another way on the next, is left out)
 const READ_ASK = `Transcribe this document word for word, in reading order, from the first page to the last. This is a copy of the document, not a summary of it.
@@ -1090,6 +1104,24 @@ Reply with only the transcription.`;
 // the image decoders (fax CCITT and JBIG2, JPEG 2000) PDF.js loads for scanned pages
 const PDF_WASM = new URL("vendor/pdfjs/wasm/", location.href).href;
 let pdfs = [], pdfOpen = null, pdfNext = 1, pdfLib = null;  // in memory only: a reload forgets the files, not the test list
+// what a file is, by its name (or type): a fax is usually a TIFF, a phone photo a JPEG
+const fileKind = (name, type = "") => /\.(xlsx|xlsm|xls|csv)$/i.test(name) ? "sheet"
+  : /\.pdf$/i.test(name) || type === "application/pdf" ? "pdf"
+  : /\.tiff?$/i.test(name) || type === "image/tiff" ? "tiff"
+  : /\.(png|jpe?g)$/i.test(name) || /^image\/(png|jpeg)$/.test(type) ? "image"
+  : /\.(txt|md|html?)$/i.test(name) || /^text\//.test(type) ? "text" : "";
+const FOLDER_KINDS = ["pdf", "tiff", "image", "text"];
+const hasOriginal = (x) => ["pdf", "tiff", "image"].includes(x?.kind) && !!(x.file || x.src === "folder");
+let utifLib = null;
+function loadUtif() {  // UTIF.js 3.1.0 (vendor/utif, MIT): fax TIFFs, which browsers can't show by themselves
+  return utifLib ||= new Promise((ok, bad) => {
+    const el = document.createElement("script");
+    el.src = "vendor/utif/UTIF.js";
+    el.onload = () => ok(window.UTIF);
+    el.onerror = () => { utifLib = null; bad(new Error("The fax reader didn't load. Reload the page and try again.")); };
+    document.head.append(el);
+  });
+}
 
 async function loadPdfLib() {
   if (pdfLib) return pdfLib;
@@ -1236,10 +1268,13 @@ async function ocrCall(png, item, opts = {}) {
         headers: { "Content-Type": "application/json", ...(ocrAuth() ? { Authorization: "Bearer " + ocrAuth() } : {}) } });
     } catch (err) {
       if (item.abort.signal.aborted) throw err;
-      throw new Error("Couldn't reach the OCR server. Check its address in Settings, and that it's on.");
+      // nothing answered (switched off, asleep, no network): every scan waits, and the bench tries again in a minute
+      throw Object.assign(new Error("Couldn't reach the OCR server."), { wait: 60 });
     }
-    if ((r.status === 429 || r.status >= 500) && attempt < 4) {  // busy or switching models: wait, then try again
-      await new Promise((ok) => setTimeout(ok, 5000 * attempt));
+    if (r.status === 429 || r.status >= 500) {  // busy, updating or switching models: wait, then try again
+      const after = Math.min(600, Math.max(5, +r.headers.get("Retry-After") || 5 * attempt));
+      if (attempt >= 4) throw Object.assign(new Error(`The OCR server is busy or updating (it answered ${r.status}).`), { wait: Math.max(60, after) });
+      await new Promise((ok) => setTimeout(ok, after * 1000));
       if (item.abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
       continue;
     }
@@ -1249,8 +1284,9 @@ async function ocrCall(png, item, opts = {}) {
       if (r.status === 400 && /max_tokens|context|too long|maximum/i.test(msg) && body.max_tokens > 2048) {
         body.max_tokens = item.ocrMaxTokens = Math.floor(body.max_tokens * .6); continue;
       }
-      if (r.status === 401 || r.status === 403) throw new Error("The OCR key wasn't accepted. Check it in Settings.");
-      if (r.status === 404) throw new Error(`The OCR server isn't serving ${settings.ocrModel} right now. Load the models again in Settings.`);
+      // every scan would fail the same way: reading stops until Settings are saved again
+      if (r.status === 401 || r.status === 403) throw Object.assign(new Error("The OCR key wasn't accepted. Check it in Settings."), { stop: true });
+      if (r.status === 404) throw Object.assign(new Error(`The OCR server isn't serving ${settings.ocrModel} right now. Load the models again in Settings.`), { stop: true });
       throw new Error(`The OCR server answered ${r.status}. ${msg}`);
     }
     const j = await r.json(), c = j.choices?.[0] || {}, m = c.message || {};
@@ -1322,33 +1358,75 @@ function layoutText(html) {
   }).join("\n"));
 }
 
-async function ocrRead(item) {
-  const lib = await loadPdfLib();
-  const task = lib.getDocument({ data: new Uint8Array(await item.file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, wasmUrl: PDF_WASM });
-  const doc = await task.promise;
-  try {
-    const chandra = /chandra/i.test(settings.ocrModel), pages = new Array(doc.numPages);
-    let done = 0, cut = 0;
-    const draw = async (n) => {
-      const page = await doc.getPage(n), base = page.getViewport({ scale: 1 });
-      const scale = Math.min(OCR_DPI / 72, Math.sqrt(OCR_MAX_PIXELS / (base.width * base.height)));
-      const vp = page.getViewport({ scale }), c = document.createElement("canvas");
-      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
-      await page.render({ canvasContext: g, viewport: vp, intent: "print" }).promise;  // "print": no animation frames, so a background tab keeps drawing
-      page.cleanup();
-      return c;
+/** A scan's pages, drawn one at a time: { count, draw(n) -> canvas, done() }. */
+async function pagesOf(item) {
+  const file = await fileOf(item);
+  if (item.kind === "pdf") {
+    const lib = await loadPdfLib();
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true, wasmUrl: PDF_WASM });
+    const doc = await task.promise;
+    return {
+      count: doc.numPages, done: () => task.destroy(),
+      async draw(n) {
+        const page = await doc.getPage(n), base = page.getViewport({ scale: 1 });
+        const scale = Math.min(OCR_DPI / 72, Math.sqrt(OCR_MAX_PIXELS / (base.width * base.height)));
+        const vp = page.getViewport({ scale }), c = document.createElement("canvas");
+        c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, viewport: vp, intent: "print" }).promise;  // "print": no animation frames, so a background tab keeps drawing
+        page.cleanup();
+        return c;
+      },
     };
-    await pool(Array.from({ length: doc.numPages }, (_, i) => i + 1), OCR_PAGES_AT_ONCE, async (n) => {
+  }
+  if (item.kind === "tiff") {
+    const U = await loadUtif(), buf = await file.arrayBuffer();
+    let pages;
+    try { pages = U.decode(buf).filter((f) => f.t256 && f.t257); } catch { throw new Error("This fax file couldn't be read."); }
+    if (!pages.length) throw new Error("This fax file has no pages the bench can read.");
+    return {
+      count: pages.length, done() {},
+      async draw(n) {
+        const f = pages[n - 1];
+        try { U.decodeImage(buf, f, pages); } catch { throw new Error(`Page ${n} of this fax couldn't be read.`); }
+        const rgba = U.toRGBA8(f), c = document.createElement("canvas");
+        c.width = f.width; c.height = f.height;
+        c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, f.width * f.height * 4), f.width, f.height), 0, 0);
+        // a "normal" fax is 204 x 98 dots per inch: drawn as stored, its letters are half as tall as they should be
+        const xr = +f.t282?.[0], yr = +f.t283?.[0];
+        return fitPage(c, xr > 0 && yr > 0 ? xr / yr : 1);
+      },
+    };
+  }
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error("This picture couldn't be read."); });
+  return { count: 1, done: () => bmp.close(), async draw() { return fitPage(bmp, 1); } };
+}
+// a picture on white, as tall as it should be (stretch), at most the OCR server's pixels
+function fitPage(src, stretch = 1) {
+  const w0 = src.width, h0 = src.height * stretch, k = Math.min(1, Math.sqrt(OCR_MAX_PIXELS / (w0 * h0)));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high";
+  g.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+async function ocrRead(item) {
+  const src = await pagesOf(item);
+  try {
+    const chandra = /chandra/i.test(settings.ocrModel), pages = new Array(src.count);
+    let done = 0, cut = 0;
+    await pool(Array.from({ length: src.count }, (_, i) => i + 1), OCR_PAGES_AT_ONCE, async (n) => {
       if (item.abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
-      const got = await ocrPage(await draw(n), item);
+      const got = await ocrPage(await src.draw(n), item);
       if (got.cut) cut++;
       pages[n - 1] = chandra ? layoutText(got.text) : got.text.replace(/^=== Page \d+ ===\s*/m, "").trim();
-      item.msg = `${++done} of ${doc.numPages} page${doc.numPages === 1 ? "" : "s"} read`; renderPdfs();
+      item.msg = `${++done} of ${src.count} page${src.count === 1 ? "" : "s"} read`; renderPdfs();
     });
-    item.pages = doc.numPages; item.ocrCut = cut;
+    item.pages = src.count; item.ocrCut = cut;
     return pages.map((t, i) => `=== Page ${i + 1} ===\n${t}`).join("\n\n");
-  } finally { await task.destroy(); }
+  } finally { await src.done(); }
 }
 
 // At most `limit` at a time, for reading 20-30 files without tripping rate limits or freezing the page.
@@ -1384,14 +1462,81 @@ async function checkCoder(byHand = false) {
   if (back) { setOffline(""); pump(); if (byHand) toast("The coder is back. Getting codes…"); }
   else { setOffline(offline); if (byHand) toast("Still offline.", "err"); }
 }
+// Folder documents start "queued": opened in the browser (text PDFs and text files go straight to the coder), scans then
+// read by the OCR server, then coded. Each step takes the next document in folder order, unless the tester asked for one
+// first; a few documents are read at a time, so codes arrive steadily from the start and the tester can check as they come.
+const READS_AT_ONCE = 2;
+let reads = 0, ocrs = 0, ocrDocs = 2, ocrHold = "", ocrWait = "", ocrUntil = 0, ocrTimer = 0, coderUntil = 0;
+const locked = new Set();  // folders the bench needs to be let into again (after a reload)
+function next(state, ok = () => true) {
+  let best = null;
+  for (const x of pdfs) if (x.state === state && ok(x) && (!best || (x.first || 0) > (best.first || 0))) best = x;
+  return best;
+}
 function pump() {
-  while (coding < AT_ONCE && codingReady() && !paused && !offline) {
-    const item = pdfs.find((x) => x.state === "ready");
+  const now = Date.now(), free = (x) => !locked.has(x.root);
+  while (reads < READS_AT_ONCE && !paused) {
+    const item = next("queued", free);
+    if (!item) break;
+    item.state = "reading"; item.msg = ""; reads++;
+    localRead(item).finally(() => { reads--; pump(); });
+  }
+  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil) {
+    const item = next("scan", (x) => x.auto && !x.failed && free(x));
+    if (!item) break;
+    item.state = "ocr"; item.msg = ""; ocrs++;
+    readOne(item).finally(() => { ocrs--; pump(); });
+  }
+  while (coding < AT_ONCE && codingReady() && !paused && !offline && now >= coderUntil) {
+    const item = next("ready");
     if (!item) break;
     item.state = "coding"; item.msg = ""; coding++;
     codeItem(item).finally(() => { coding--; pump(); });
   }
+  wake();
   renderPdfs();
+}
+/** The OCR server is away (off, asleep, updating): the scans wait, and the bench tries again by itself. */
+function ocrAway(msg, seconds) {
+  ocrWait = msg; ocrUntil = Date.now() + seconds * 1000;
+  clearTimeout(ocrTimer);
+  ocrTimer = setTimeout(() => { ocrWait = ""; ocrUntil = 0; pump(); }, seconds * 1000 + 50);
+}
+/** How many scans to read at once: enough to keep the OCR server's own slots busy (its page limit, from its model list). */
+async function sizeOcr() {
+  try {
+    const r = await fetch(ocrApi() + "/models", { headers: ocrAuth() ? { Authorization: "Bearer " + ocrAuth() } : {} });
+    const m = ((await r.json()).data || []).find((x) => x.id === settings.ocrModel);
+    const seqs = +m?.max_num_seqs || 0;
+    if (seqs) ocrDocs = Math.max(1, Math.min(6, Math.ceil(seqs / OCR_PAGES_AT_ONCE) + 1));
+  } catch { /* keep two at a time */ }
+}
+
+// keep the computer awake while documents are worked on (the screen may still dim): a sleeping computer stops the queue
+let wakeLock = null, waking = false;
+async function wake() {
+  const busy = !paused && (reads || ocrs || coding || pdfs.some((x) => x.state === "queued" || x.state === "ready" || (x.state === "scan" && x.auto && !x.failed)));
+  if (busy && !wakeLock && !waking && "wakeLock" in navigator && document.visibilityState === "visible") {
+    waking = true;
+    try { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => { wakeLock = null; }; } catch { /* not allowed here */ }
+    waking = false;
+  } else if (!busy && wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wake(); });
+
+// the time left, from how many pages the OCR server read in the last hour
+const paceLog = [];
+function paceAdd(pages) { const now = Date.now(); paceLog.push([now, pages]); while (paceLog[0][0] < now - 3600e3) paceLog.shift(); }
+function timeLeft() {
+  if (paceLog.length < 3) return "";
+  const secs = (Date.now() - paceLog[0][0]) / 1000;
+  if (secs < 180) return "";
+  const rate = paceLog.reduce((n, [, p]) => n + p, 0) / secs, known = pdfs.filter((x) => x.pages);
+  const avg = known.length ? known.reduce((n, x) => n + x.pages, 0) / known.length : 3;
+  const left = pdfs.reduce((n, x) => n + (x.state === "queued" || x.state === "reading" || x.state === "ocr" || (x.state === "scan" && x.auto && !x.failed) ? x.pages || avg : 0), 0);
+  if (!left || !rate) return "";
+  const s = left / rate;
+  return s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(s < 36000 ? 1 : 0)} hours left`;
 }
 
 async function askCoder(note, scope, setting, signal) {
@@ -1408,8 +1553,8 @@ async function askCoder(note, scope, setting, signal) {
     if (r.status === 403) throw new Error(`Your ${keyName()} is paused. Ask Triman to switch it back on.`);
     if (r.status === 423) throw new Error("Testing is switched off right now. " + msg);
     if (r.status === 503 || r.status === 429) {
-      const wait = r.headers.get("Retry-After");
-      throw new Error("The server is busy" + (wait ? `; try again in about ${wait} seconds` : "; try again shortly") + ". " + msg);
+      const wait = Math.min(600, Math.max(5, +r.headers.get("Retry-After") || 30));
+      throw Object.assign(new Error(`The server is busy; trying again in about ${wait} seconds. ${msg}`), { busy: wait });
     }
     throw new Error(`The server answered ${r.status}. ${msg}`);
   }
@@ -1445,6 +1590,13 @@ async function codeItem(item) {
       abort.abort();
       return;
     }
+    if (err?.busy) {  // busy or updating: this note waits its turn again
+      item.state = "ready"; item.msg = "";
+      coderUntil = Math.max(coderUntil, Date.now() + err.busy * 1000);
+      setTimeout(pump, err.busy * 1000 + 50);
+      abort.abort();
+      return;
+    }
     item.state = "failed";
     item.msg = err?.name === "AbortError" || err === "timeout" ? "No answer after 15 minutes. Try again later."
       : unreachable(err) ? UNREACHABLE
@@ -1473,34 +1625,41 @@ function openItem(item, scroll = true) {
 
 async function localRead(item) {
   try {
+    const file = await fileOf(item);
     if (item.kind === "text") {
-      item.text = (await item.file.text()).trim();
+      item.text = (await file.text()).trim();
       if (!item.text) throw new Error("empty");
       item.state = "ready"; item.via = "file-text";
-    } else {
-      const got = await readPdf(item.file);
+    } else if (item.kind === "pdf") {
+      const got = await readPdf(file);
       item.pages = got.pages; item.hasImages = got.hasImages;
       if (got.scanned) item.state = "scan";
       else { item.state = "ready"; item.text = got.text; item.via = "pdf-text"; }
+    } else {  // a fax or a picture: always read by the OCR server
+      const src = await pagesOf(item);
+      item.pages = src.count; await src.done();
+      item.state = "scan";
     }
   } catch (err) {
+    if (err?.access) { item.state = "queued"; locked.add(err.access); pump(); return; }
     item.state = "error";
     item.msg = err?.message === "empty" ? "This file is empty."
+      : err?.message === "missing" ? "This file isn't in the folder any more."
       : err?.name === "PasswordException" ? "This PDF has a password. Remove it and add the file again."
       : /pdf\.(min|worker)|import|module/i.test(err?.message || "") ? "The PDF reader didn't load. Reload the page and try again."
+      : /fax|picture/i.test(err?.message || "") ? err.message
       : "This file couldn't be read.";
   }
   pump();
 }
 
 function addPdfs(files) {
-  const kind = (f) => /\.(xlsx|xlsm|xls|csv)$/i.test(f.name) ? "sheet" : f.type === "application/pdf" || /\.pdf$/i.test(f.name) ? "pdf"
-    : /^text\//.test(f.type) || /\.(txt|md|html?)$/i.test(f.name) ? "text" : "";
+  const kind = (f) => fileKind(f.name, f.type);
   [...files].filter((f) => kind(f) === "sheet").forEach(addSheet);
   const add = [...files].filter((f) => kind(f) && kind(f) !== "sheet");
   files = [...files].filter((f) => kind(f) !== "sheet");
   const skipped = files.length - add.length;
-  if (skipped) toast(`Skipped ${skipped} file${skipped === 1 ? "" : "s"}: only PDF, text and Excel files can be added.`, "err");
+  if (skipped) toast(`Skipped ${skipped} file${skipped === 1 ? "" : "s"}: only PDF, fax (TIFF), picture, text and Excel files can be added.`, "err");
   const items = add.map((file) => ({ id: pdfNext++, file, kind: kind(file), name: file.name, state: "reading", msg: "", text: "", via: "" }));
   pdfs.push(...items);
   renderPdfs();
@@ -1509,91 +1668,250 @@ function addPdfs(files) {
 }
 
 async function readOne(item) {
-  if (item.state !== "ocr") return;
   try {
     item.abort = new AbortController();
-    item.text = await ocrRead(item);
-    item.state = "ready"; item.via = "pdf-ocr"; item.ocrModel = settings.ocrModel;
-    item.msg = `Read by ${settings.ocrModel}. ` + (item.ocrCut ? `${item.ocrCut} page${item.ocrCut === 1 ? " was" : "s were"} cut short, so check ${item.ocrCut === 1 ? "it" : "them"} against the PDF.` : "Please compare the note's text with the PDF as you check it.");
+    const text = await ocrRead(item);
+    if (item.state !== "ocr") return;  // cancelled or removed meanwhile
+    item.text = text; item.state = "ready"; item.via = item.kind === "pdf" ? "pdf-ocr" : "image-ocr"; item.ocrModel = settings.ocrModel;
+    item.msg = `Read by ${settings.ocrModel}. ` + (item.ocrCut ? `${item.ocrCut} page${item.ocrCut === 1 ? " was" : "s were"} cut short, so check ${item.ocrCut === 1 ? "it" : "them"} against the original.` : "Please compare the note's text with the original as you check it.");
+    paceAdd(item.pages || 1);
   } catch (err) {
-    if (err?.name === "AbortError") { item.state = "scan"; item.msg = ""; }
-    else { item.state = "scan"; item.failed = true; item.msg = err.message; }
-  }
-  item.abort = null;
-  pump();
+    if (item.state === "ocr") {
+      item.state = "scan"; item.msg = "";
+      if (err?.name === "AbortError") { /* cancelled */ }
+      else if (err?.access) locked.add(err.access);
+      else if (err?.wait) ocrAway(err.message, err.wait);
+      else if (err?.stop) ocrHold = err.message;
+      else { item.failed = true; item.msg = err?.message === "missing" ? "This file isn't in the folder any more." : err.message; }
+    }
+  } finally { item.abort = null; }
 }
 
 function readScans(items) {
   if (!scanReady()) { openSettings(); return; }
-  const fit = items;
-  fit.forEach((x) => { x.state = "ocr"; x.failed = false; x.msg = ""; });
-  renderPdfs();
-  pool(fit, 2, readOne);
+  items.forEach((x) => { x.auto = true; x.failed = false; x.msg = ""; });
+  pump();
 }
 
-function renderPdfs() {
-  // the list survives a reload (the note's text and its codes; not the PDF file itself)
+// ---------------------------------------------------------------- folders: hundreds of documents in subfolders
+
+const memFiles = new Map();  // the files of folders chosen in this visit: "folder/path" -> File
+let roots = {};              // Chrome and Edge: each chosen folder, so its files can be opened again after a reload
+async function fileOf(item) {
+  if (item.file) return item.file;
+  if (item.src !== "folder") throw new Error("This file is gone; add it again.");
+  const mem = memFiles.get(item.key);
+  if (mem) return mem;
+  const dir = roots[item.root];
+  if (!dir || (await dir.queryPermission({ mode: "read" }).catch(() => "denied")) !== "granted") throw Object.assign(new Error("access"), { access: item.root });
+  const parts = item.name.split("/");
+  try {
+    let d = dir;
+    for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p);
+    return await (await d.getFileHandle(parts.at(-1))).getFile();
+  } catch { throw new Error("missing"); }
+}
+const num = (n) => n.toLocaleString();
+async function pickFolder() {
+  if (!codingReady() || !scanReady()) {
+    openSettings();
+    toast("Set up the ICD-10 Coder and the OCR in Settings first, then choose the folder.", "err");
+    return;
+  }
+  if (!("showDirectoryPicker" in window)) { $("#folder-input").click(); return; }
+  let dir;
+  try { dir = await showDirectoryPicker({ id: "icd10-documents", mode: "read" }); }
+  catch (err) { if (err?.name !== "AbortError") $("#folder-input").click(); return; }
+  toast(`Looking through ${dir.name} and its subfolders…`);
+  const found = [];
+  let other = 0;
+  const walk = async (d, at) => {
+    for await (const [name, h] of d.entries()) {
+      if (name.startsWith(".")) continue;
+      if (h.kind === "directory") await walk(h, at + name + "/");
+      else if (FOLDER_KINDS.includes(fileKind(name))) found.push(at + name);
+      else other++;
+    }
+  };
+  try { await walk(dir, ""); } catch { toast("Some subfolders couldn't be opened; their documents are left out.", "err"); }
+  // two different folders with the same name are kept apart
+  let root = dir.name;
+  for (let n = 2; roots[root] && !(await roots[root].isSameEntry(dir).catch(() => false)); n++) root = `${dir.name} (${n})`;
+  roots[root] = dir;
+  queueStore.set("roots", roots).catch(() => {});
+  locked.delete(root);
+  addFolder(root, found, other);
+}
+// other browsers: the folder's files, chosen again after each reload
+$("#folder-input").onchange = (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  const root = files[0].webkitRelativePath.split("/")[0] || "Folder", found = [];
+  let other = 0;
+  for (const f of files) {
+    const path = f.webkitRelativePath.split("/").slice(1).join("/") || f.name;
+    if (path.split("/").some((p) => p.startsWith("."))) continue;
+    if (FOLDER_KINDS.includes(fileKind(f.name, f.type))) { memFiles.set(root + "/" + path, f); found.push(path); } else other++;
+  }
+  locked.delete(root);
+  addFolder(root, found, other);
+};
+async function addFolder(root, found, other) {
+  const have = new Set(pdfs.filter((x) => x.src === "folder").map((x) => x.key));
+  const fresh = found.filter((p) => !have.has(root + "/" + p)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  const known = found.length - fresh.length;
+  if (!fresh.length) {
+    toast(found.length ? `All ${num(found.length)} documents in ${root} are already in your list, so the bench carries on with them.` : `${root} has no PDF, fax, picture or text files.`, found.length ? "" : "err");
+    pump(); return;
+  }
+  const ok = await confirmBox(`Read and code ${num(fresh.length)} document${fresh.length === 1 ? "" : "s"} from ${root}?`,
+    (known ? `${num(known)} of its documents are already in your list. ` : "") + (other ? `${num(other)} other file${other === 1 ? " is" : "s are"} left out. ` : "")
+    + `Each scan's pages are sent, as pictures, to the OCR server (${settings.ocrModel}), and each document's text to the ICD-10 Coder. `
+    + "They're worked on in folder order, a few at a time, and each one is ready to check as soon as it has its codes. "
+    + "Keep this tab open: if it's closed, the work stops, and it carries on from where it was when you open the page again.",
+    `Start all ${num(fresh.length)}`);
+  if (!ok) return;
+  for (const path of fresh) pdfs.push({ id: pdfNext++, src: "folder", root, key: root + "/" + path, name: path, kind: fileKind(path), state: "queued", auto: true, msg: "", text: "", via: "" });
+  qView = "all"; qShow = Q_PAGE;
+  sizeOcr();
+  if (paused) setPaused(false); else pump();
+}
+async function letIn(root) {  // Chrome and Edge: one click lets the bench see the folder again after a reload
+  const dir = roots[root];
+  if (dir) {
+    try { if ((await dir.requestPermission({ mode: "read" })) === "granted") { locked.delete(root); sizeOcr(); pump(); return; } } catch { /* asked too often, or the folder moved */ }
+  }
+  toast(`Choose the folder ${root} again, so the bench can carry on with it.`);
+  if ("showDirectoryPicker" in window) pickFolder(); else $("#folder-input").click();
+}
+$("#folder-btn").onclick = pickFolder;
+
+// drawn at most every 150 ms: a long list redrawn on every page read would slow the page down
+let drawTimer = 0;
+function renderPdfs() { if (!drawTimer) drawTimer = setTimeout(() => { drawTimer = 0; drawPdfs(); }, 150); }
+const Q_PAGE = 50, Q_LONG = 30;  // a list longer than Q_LONG is shown in parts, Q_PAGE rows at a time
+const Q_VIEWS = [
+  ["check", "Ready to check", (x) => x.state === "coded"],
+  ["working", "Being worked on", (x) => x.state === "reading" || x.state === "ocr" || x.state === "coding"],
+  ["waiting", "Waiting", (x) => x.state === "queued" || x.state === "ready" || x.state === "held" || (x.state === "scan" && !x.failed)],
+  ["problems", "Problems", (x) => x.state === "error" || x.state === "failed" || (x.state === "scan" && x.failed)],
+  ["done", "Finished", (x) => x.state === "done"],
+  ["all", "All", () => true]];
+let qView = local.get("tb-qview", "all"), qShow = Q_PAGE;
+const isProblem = Q_VIEWS[3][2];
+function drawPdfs() {
+  // the list survives a reload (the note's text and its codes; the folders' files are opened again from the folder)
   saveQueue();
   const box = $("#pdf-q");
   box.hidden = !pdfs.length;
   if (!pdfs.length) { box.innerHTML = ""; return; }
-  const scans = pdfs.filter((x) => x.state === "scan" && x.file), failed = pdfs.filter((x) => x.state === "failed");
+  const scans = pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x)), failed = pdfs.filter((x) => x.state === "failed");
   const done = pdfs.filter((x) => x.state === "done").length, waiting = pdfs.some((x) => x.state === "ready");
-  const working = pdfs.some((x) => ["ready", "coding"].includes(x.state)), held = pdfs.filter((x) => x.state === "held").length;
-  const have = pdfs.filter((x) => x.result).length;
-  const pill = { reading: `<span class="pill">Reading…</span>`, scan: `<span class="pill warn">Scanned: needs reading</span>`, ocr: `<span class="pill accent"><span class="spinner"></span>OCR is reading…</span>`,
+  const folderWork = pdfs.some((x) => x.state === "queued" || x.state === "reading" || x.state === "ocr" || (x.state === "scan" && x.auto && !x.failed));
+  const working = folderWork || pdfs.some((x) => ["ready", "coding"].includes(x.state)), held = pdfs.filter((x) => x.state === "held").length;
+  const have = pdfs.filter((x) => x.result).length, problems = pdfs.filter(isProblem).length;
+  const pill = { queued: `<span class="pill">${paused ? "Paused" : "Waiting its turn"}</span>`, reading: `<span class="pill">Opening…</span>`,
+                 scan: `<span class="pill warn">Scanned: needs reading</span>`, ocr: `<span class="pill accent"><span class="spinner"></span>OCR is reading…</span>`,
                  ready: `<span class="pill">${paused ? "Paused" : offline ? "Waiting for the coder" : "Waiting its turn"}</span>`, coding: `<span class="pill accent"><span class="spinner"></span>Getting codes…</span>`,
                  held: `<span class="pill">Stopped</span>`,
                  coded: `<span class="pill good">Ready to check</span>`, done: `<span class="pill">✓ Finished</span>`,
                  error: `<span class="pill warn">Can't read</span>`, failed: `<span class="pill warn">No codes yet</span>` };
-  box.innerHTML = `<div class="pdf-q-head"><b>Your notes</b><span class="sub">${have} of ${pdfs.length} have codes · ${done} checked${working ? (paused ? " · <b>Paused</b>" : offline ? " · waiting for the coder" : " · getting codes…") : ""}</span>
+  const pillOf = (x) => x.state !== "scan" || !x.auto ? pill[x.state]
+    : x.failed ? `<span class="pill warn">Couldn't be read</span>` : `<span class="pill">${paused ? "Paused" : ocrHold || ocrWait ? "Waiting for the OCR" : "Waiting for the OCR"}</span>`;
+  const long = pdfs.length > Q_LONG, view = Q_VIEWS.find((v) => v[0] === qView) || Q_VIEWS[5];
+  const shown = long ? pdfs.map((x, i) => [x, i]).filter(([x]) => view[2](x)) : pdfs.map((x, i) => [x, i]);
+  const left = long && working ? timeLeft() : "";
+  const lockedRoots = [...locked].filter((r) => pdfs.some((x) => x.root === r && !["done", "coded", "error"].includes(x.state) && !x.text));
+  const name = (x) => {
+    const at = x.name.lastIndexOf("/");
+    return at < 0 ? esc(x.name) : `<span class="path">${esc(x.name.slice(0, at + 1))}</span>${esc(x.name.slice(at + 1))}`;
+  };
+  const waitsTurn = (x) => x.state === "queued" || x.state === "ready" || (x.state === "scan" && x.auto && !x.failed);
+  box.innerHTML = `<div class="pdf-q-head"><b>Your notes</b><span class="sub">${long ? num(pdfs.length) + " documents · " : ""}${num(have)} of ${num(pdfs.length)} have codes · ${num(done)} checked${working ? (paused ? " · <b>Paused</b>" : offline ? " · waiting for the coder" : " · working…") : ""}${left ? " · " + left : ""}</span>
       <span class="right">
       ${working && !paused && codingReady() ? '<button class="btn sm" type="button" data-q-pause>Pause</button>' : ""}
       ${working && paused ? '<button class="btn sm soft" type="button" data-q-resume>Resume</button>' : ""}
-      ${working ? '<button class="btn sm" type="button" data-q-cancel>Cancel</button>' : ""}
+      ${working && !folderWork ? '<button class="btn sm" type="button" data-q-cancel>Cancel</button>' : ""}
       ${held ? `<button class="btn sm soft" type="button" data-q-rest>Get codes for the ${held === 1 ? "stopped note" : held + " stopped notes"}</button>` : ""}
       ${scans.length && scanReady() ? `<button class="btn sm soft" type="button" data-pdf-all>Read ${scans.length} scan${scans.length === 1 ? "" : "s"} with ${readerName()}</button>` : ""}
       ${scans.length && !scanReady() ? `<button class="btn sm soft" type="button" data-open-settings>Set up OCR in Settings to read scans</button>` : ""}
-      ${failed.length > 1 ? `<button class="btn sm soft" type="button" data-pdf-retry-all>Try again for all</button>` : ""}
+      ${problems > 1 || (problems && long) ? `<button class="btn sm soft" type="button" data-q-problems>Try all ${num(problems)} problem${problems === 1 ? "" : "s"} again</button>` : ""}
       ${pdfs.some((x) => x.result) ? '<button class="btn sm" type="button" data-pdf-xlsx>Download results (Excel)</button>' : ""}
       <button class="btn sm" type="button" data-pdf-clear>Remove all</button></span></div>
+    ${long ? `<div class="q-progress" role="progressbar" aria-label="Documents with codes" aria-valuemin="0" aria-valuemax="${pdfs.length}" aria-valuenow="${have}"><i style="width:${(have / pdfs.length * 100).toFixed(1)}%"></i></div>` : ""}
+    ${lockedRoots.map((r) => `<div class="pdf-row off" role="alert"><span class="msg">Your list has documents from the folder “${esc(r)}” still to read. Let the bench see that folder again to carry on.</span><button class="btn sm primary" type="button" data-q-access="${esc(r)}">Carry on with “${esc(r)}”</button></div>`).join("")}
+    ${ocrHold && working ? `<div class="pdf-row off" role="alert"><span class="msg">Reading scans has stopped: ${esc(ocrHold)}</span><button class="btn sm" type="button" data-open-settings>Open Settings</button></div>` : ""}
+    ${ocrWait && working && !ocrHold ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(ocrWait)} The scans wait, and the bench tries again by itself in a minute or so. Nothing is lost.</span></div>` : ""}
     ${offline && working ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(offline)}</span><button class="btn sm" type="button" data-q-recheck>Check again</button></div>` : ""}
     ${waiting && !codingReady() ? `<div class="pdf-row"><span class="msg">Set up the ICD-10 Coder in Settings to get the codes for these notes.</span><button class="btn sm soft" type="button" data-open-settings>Open Settings</button></div>` : ""}
     ${scans.length ? `<div class="pdf-row"><span class="msg">Reading a scan sends its pages, as pictures, to the OCR server${settings.ocrModel ? ` (${esc(settings.ocrModel)})` : ""}. Nothing is sent until you press the button.</span></div>` : ""}
-    ${pdfs.map((x, i) => `<div class="pdf-row ${x.id === pdfOpen ? "open" : ""}">
-      <span class="name"><b>${i + 1}.</b> ${esc(x.name)}${x.pages ? ` <span class="sub">· ${x.pages} page${x.pages === 1 ? "" : "s"}</span>` : ""}</span>
-      ${x.id === pdfOpen && x.state === "coded" ? `<span class="pill accent">Open below</span>` : pill[x.state]}
+    ${working && long ? `<div class="pdf-row"><span class="msg">Keep this tab open while the documents are worked on. You can check each one as soon as it's ready, under <b>Ready to check</b>.</span></div>` : ""}
+    ${long ? `<div class="q-bar" role="group" aria-label="Show">${Q_VIEWS.map(([k, label, f]) => `<button class="q-chip" type="button" data-q-view="${k}" aria-pressed="${k === view[0]}">${label} <b>${num(k === "all" ? pdfs.length : pdfs.filter(f).length)}</b></button>`).join("")}</div>` : ""}
+    ${long && !shown.length ? `<div class="pdf-row"><span class="msg">None right now.</span></div>` : ""}
+    ${shown.slice(0, long ? qShow : shown.length).map(([x, i]) => `<div class="pdf-row ${x.id === pdfOpen ? "open" : ""}">
+      <span class="name"><b>${i + 1}.</b> ${name(x)}${x.pages ? ` <span class="sub">· ${x.pages} page${x.pages === 1 ? "" : "s"}</span>` : ""}</span>
+      ${x.id === pdfOpen && x.state === "coded" ? `<span class="pill accent">Open below</span>` : pillOf(x)}
       <span class="acts">
         ${x.state === "coded" && x.id !== pdfOpen ? `<button class="btn sm soft" type="button" data-pdf-open="${x.id}">Check this note</button>` : ""}
+        ${x.state === "done" ? `<button class="btn sm" type="button" data-q-again="${x.id}">See my checks</button>` : ""}
+        ${waitsTurn(x) && !paused && long ? `<button class="btn sm" type="button" data-q-first="${x.id}">Do this one next</button>` : ""}
         ${x.state === "failed" ? `<button class="btn sm soft" type="button" data-pdf-retry="${x.id}">Try again</button>` : ""}
+        ${x.state === "error" && x.src === "folder" ? `<button class="btn sm soft" type="button" data-q-reopen="${x.id}">Try again</button>` : ""}
         ${x.state === "held" ? `<button class="btn sm soft" type="button" data-pdf-retry="${x.id}">Get codes</button>` : ""}
-        ${x.state === "scan" && x.file && scanReady() ? `<button class="btn sm" type="button" data-pdf-read="${x.id}">${x.failed ? "Try again" : "Read with " + readerName()}</button>` : ""}
+        ${x.state === "scan" && (!x.auto || x.failed) && hasOriginal(x) && scanReady() ? `<button class="btn sm" type="button" data-pdf-read="${x.id}">${x.failed ? "Try again" : "Read with " + readerName()}</button>` : ""}
         ${x.state === "ocr" ? `<button class="btn sm" type="button" data-pdf-cancel="${x.id}">Cancel</button>` : ""}
-        ${x.file && x.kind === "pdf" && x.state !== "error" ? `<button class="btn sm" type="button" data-pdf-view="${x.id}">See the PDF</button>` : ""}
+        ${hasOriginal(x) && x.state !== "error" ? `<button class="btn sm" type="button" data-pdf-view="${x.id}">${x.kind === "pdf" ? "See the PDF" : "See the original"}</button>` : ""}
         <button class="btn sm" type="button" data-pdf-remove="${x.id}" aria-label="Remove ${esc(x.name)}">Remove</button>
       </span>
-      ${x.msg ? `<span class="msg">${esc(x.msg)}</span>` : ""}</div>`).join("")}`;
+      ${x.msg ? `<span class="msg">${esc(x.msg)}</span>` : ""}</div>`).join("")}
+    ${long && shown.length > qShow ? `<div class="pdf-row more"><button class="btn sm" type="button" data-q-more>Show ${Math.min(Q_PAGE, shown.length - qShow)} more (${num(shown.length - qShow)} not shown)</button></div>` : ""}`;
 }
 
 const queueStore = (() => {
   let opening;
   const open = () => opening ||= new Promise((ok, bad) => {
-    const r = indexedDB.open("tb-queue", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    const r = indexedDB.open("tb-queue", 2);  // 2: one record per document (1.11), not one list
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
+      if (!d.objectStoreNames.contains("items")) d.createObjectStore("items", { keyPath: "id" });
+    };
     r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
   });
-  const run = async (mode, fn) => { const d = await open(); return new Promise((ok, bad) => { const t = d.transaction("kv", mode), q = fn(t.objectStore("kv")); t.oncomplete = () => ok(q.result); t.onerror = () => bad(t.error); }); };
-  return { get: (k) => run("readonly", (st) => st.get(k)), set: (k, v) => run("readwrite", (st) => st.put(v, k)) };
+  const run = async (store, mode, fn) => { const d = await open(); return new Promise((ok, bad) => { const t = d.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q?.result); t.onerror = () => bad(t.error); }); };
+  return {
+    get: (k) => run("kv", "readonly", (st) => st.get(k)), set: (k, v) => run("kv", "readwrite", (st) => st.put(v, k)), del: (k) => run("kv", "readwrite", (st) => st.delete(k)),
+    items: () => run("items", "readonly", (st) => st.getAll()),
+    write: (puts, dels) => run("items", "readwrite", (st) => { puts.forEach((x) => st.put(x)); dels.forEach((id) => st.delete(id)); return null; }),
+  };
 })();
 let queueLoaded = false, queueTimer = null;
+const savedSig = new Map();  // what each document looked like when it was last saved, so only changed ones are written
+const keepIt = (x) => (x.src === "folder" ? x.state !== "removed" : !!x.text);
+const sigOf = (x) => [x.state, x.msg, (x.text || "").length, x.result ? 1 : 0, x.review ? 1 : 0, x.draft ? JSON.stringify(x.draft).length : 0,
+  x.pages || 0, x.first || 0, x.auto ? 1 : 0, x.failed ? 1 : 0, x.ms || 0].join("|");
 function saveQueue() {
   if (!queueLoaded) return;  // never write over the saved list before it has been read
   clearTimeout(queueTimer);
   queueTimer = setTimeout(() => {
-    // the PDF itself is kept too (in this browser only), so "See the PDF" still works after a reload
-    const keep = pdfs.filter((x) => x.text).map(({ file, abort, ...rest }) => (file && rest.kind === "pdf" ? { ...rest, file } : rest));
-    queueStore.set("queue", { pdfs: keep, sheets: Object.fromEntries(Object.entries(sheets).filter(([k]) => pdfs.some((x) => x.sheet === k))) }).catch(() => {});
-  }, 400);
+    const puts = [], live = new Set();
+    for (const x of pdfs) {
+      if (!keepIt(x)) continue;
+      live.add(x.id);
+      const sig = sigOf(x);
+      if (savedSig.get(x.id) === sig) continue;
+      savedSig.set(x.id, sig);
+      // an added PDF or picture is kept too (in this browser only), so "See the PDF" works after a reload; a folder's files stay in the folder
+      const { file, abort, ...rest } = x;
+      puts.push(file && x.src !== "folder" && rest.kind !== "text" ? { ...rest, file } : rest);
+    }
+    const dels = [...savedSig.keys()].filter((id) => !live.has(id));
+    dels.forEach((id) => savedSig.delete(id));
+    if (!puts.length && !dels.length) return;
+    queueStore.write(puts, dels).catch(() => {});
+    queueStore.set("sheets", Object.fromEntries(Object.entries(sheets).filter(([k]) => pdfs.some((x) => x.sheet === k)))).catch(() => {});
+  }, 500);
 }
 
 // ---- Excel: one note per row in, the results out
@@ -1677,7 +1995,7 @@ async function exportXlsx() {
   const perPoss = [["Note", "Possible condition (not a code)", "From the note", "Why it's listed", "Tester"]];
   const perMeta = [["Note", "Kind", "What", "Value", "Details", "From the note"]];
   for (const x of items) {
-    const codes = x.result.codes || [], c = checks(x), label = x.name;
+    const codes = x.result.codes || [], c = checks(x), label = x.src === "folder" ? x.root + "/" + x.name : x.name;
     const base = only ? only.header.map((_, i) => cell(i === only.noteCol ? x.text : x.cells?.[i])) : [label, cell(x.text)];
     const list = (part) => codes.filter((k) => (k.part === "history") === part).map((k) => `${k.code} ${k.description}`).join("\n");
     const visit = codes.filter((k) => k.part !== "history");
@@ -1718,13 +2036,31 @@ function dropItem(x) {
   if (cur && !cur.saved && cur.pdfItem === x.id) { cur = null; local.del("tb-draft"); pdfOpen = null; renderResult(); }
   return was;
 }
-function viewPdf(item) {
-  const url = URL.createObjectURL(item.file);
-  window.open(url, "_blank", "noopener");
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+async function viewPdf(item) {
+  const win = window.open("", "_blank");  // opened while the click still counts, so it isn't blocked as a pop-up
+  try {
+    let url;
+    if (item.kind === "tiff") {  // browsers can't show a fax TIFF: its pages, drawn as pictures
+      const src = await pagesOf(item), pics = [];
+      for (let n = 1; n <= src.count; n++) {
+        const c = await src.draw(n);
+        pics.push(URL.createObjectURL(await new Promise((ok) => c.toBlob(ok, "image/png"))));
+      }
+      const html = `<!doctype html><meta charset="utf-8"><title>${esc(item.name)}</title><body style="margin:0;background:#525659">`
+        + pics.map((p, i) => `<img src="${p}" alt="Page ${i + 1}" style="display:block;max-width:100%;margin:12px auto;background:#fff">`).join("") + "</body>";
+      url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      setTimeout(() => pics.forEach((p) => URL.revokeObjectURL(p)), 600000);
+    } else url = URL.createObjectURL(await fileOf(item));
+    if (win) win.location.href = url; else window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 600000);
+  } catch (err) {
+    win?.close();
+    if (err?.access) { locked.add(err.access); renderPdfs(); toast(`Let the bench see the folder ${err.access} again first: the button is above your list.`, "err"); }
+    else toast(err?.message === "missing" ? "This file isn't in the folder any more." : err?.message || "The original couldn't be opened.", "err");
+  }
 }
 
-$("#dropzone").onclick = (e) => { if (!e.target.closest("label, input")) $("#pdf-input").click(); };
+$("#dropzone").onclick = (e) => { if (!e.target.closest("label, input, button")) $("#pdf-input").click(); };
 $("#pdf-input").onchange = (e) => { addPdfs(e.target.files); e.target.value = ""; };
 $("#pdf-label").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pdf-input").click(); } };
 $("#add-pasted").onclick = () => {
@@ -1740,12 +2076,33 @@ $("#pdf-q").onclick = async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   const item = (name) => pdfs.find((x) => x.id === +b.getAttribute(name));
-  if (b.hasAttribute("data-pdf-all")) readScans(pdfs.filter((x) => x.state === "scan" && x.file));
+  if (b.hasAttribute("data-pdf-all")) readScans(pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x)));
+  else if (b.hasAttribute("data-q-view")) { qView = b.dataset.qView; qShow = Q_PAGE; local.set("tb-qview", qView); drawPdfs(); }
+  else if (b.hasAttribute("data-q-more")) { qShow += Q_PAGE; drawPdfs(); }
+  else if (b.hasAttribute("data-q-access")) letIn(b.dataset.qAccess);
+  else if (b.hasAttribute("data-q-first")) { const x = item("data-q-first"); x.first = Date.now(); pump(); toast(`${x.name.split("/").pop()} is next.`); }
+  else if (b.hasAttribute("data-q-reopen")) { const x = item("data-q-reopen"); x.state = "queued"; x.msg = ""; pump(); }
+  else if (b.hasAttribute("data-q-again")) {
+    const x = item("data-q-again"), saved = (await db.all()).find((k) => k.id === x.caseId);
+    if (!saved) { toast("This note's checks are under My finished notes.", "err"); return; }
+    stash(); cur = structuredClone(saved); pdfOpen = null; renderPdfs(); renderResult();
+    $("#result").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  else if (b.hasAttribute("data-q-problems")) {
+    for (const x of pdfs) {
+      if (x.state === "failed") x.state = "ready";
+      else if (x.state === "error" && x.src === "folder") x.state = "queued";
+      else if (x.state === "scan" && x.failed) { x.failed = false; x.auto = true; }
+      else continue;
+      x.msg = "";
+    }
+    ocrHold = ""; pump();
+  }
   else if (b.hasAttribute("data-pdf-open")) openItem(item("data-pdf-open"));
   else if (b.hasAttribute("data-pdf-read")) readScans([item("data-pdf-read")]);
   else if (b.hasAttribute("data-pdf-retry")) { item("data-pdf-retry").state = "ready"; pump(); if (paused) toast("This note will get its codes when you press Resume."); }
   else if (b.hasAttribute("data-pdf-retry-all")) { pdfs.forEach((x) => { if (x.state === "failed") x.state = "ready"; }); pump(); }
-  else if (b.hasAttribute("data-pdf-cancel")) { const x = item("data-pdf-cancel"); x.abort?.abort(); x.state = "scan"; x.msg = ""; renderPdfs(); }
+  else if (b.hasAttribute("data-pdf-cancel")) { const x = item("data-pdf-cancel"); x.abort?.abort(); x.state = "scan"; x.auto = false; x.msg = ""; pump(); }
   else if (b.hasAttribute("data-q-recheck")) checkCoder(true);
   else if (b.hasAttribute("data-q-pause")) { setPaused(true); toast("Paused. Notes already being coded will finish."); }
   else if (b.hasAttribute("data-q-resume")) setPaused(false);
@@ -1754,7 +2111,8 @@ $("#pdf-q").onclick = async (e) => {
     let n = 0;
     for (const x of pdfs) {
       if (x.state === "ready" || x.state === "coding") { x.state = "held"; x.msg = ""; x.abort?.abort(); n++; }
-      else if (x.state === "ocr") { x.abort?.abort(); x.state = "scan"; x.msg = ""; }
+      else if (x.state === "ocr") { x.abort?.abort(); x.state = "scan"; x.auto = false; x.msg = ""; }
+      else if (x.state === "scan" && x.auto && !x.failed) x.auto = false;
     }
     paused = false; local.set("tb-paused", false);
     renderPdfs();
@@ -1766,8 +2124,11 @@ $("#pdf-q").onclick = async (e) => {
   else if (b.hasAttribute("data-pdf-remove")) { dropItem(item("data-pdf-remove")); pump(); }
   else if (b.hasAttribute("data-pdf-clear")) {
     const open = pdfs.filter((x) => x.state !== "done").length;
-    if (open && !(await confirmBox("Remove all your notes?", `${open} of them ${open === 1 ? "isn't" : "aren't"} finished yet. Your finished notes stay in My finished notes.`, "Remove all", true))) return;
-    [...pdfs].forEach(dropItem); pump();
+    if (open && !(await confirmBox("Remove all your notes?", `${num(open)} of them ${open === 1 ? "isn't" : "aren't"} finished yet. Your finished notes stay in My finished notes. To carry on with a folder later, choose it again.`, "Remove all", true))) return;
+    for (const x of pdfs) { x.state = "removed"; x.abort?.abort(); }
+    pdfs = [];
+    if (cur && !cur.saved) { cur = null; local.del("tb-draft"); pdfOpen = null; renderResult(); }
+    pump();
   }
 };
 {
@@ -2217,7 +2578,8 @@ function renderResult() {
   box.hidden = false;
   box.innerHTML = `<div class="review">
     <aside class="card note-pane">
-      <div class="np-head"><h2>${item ? `Note ${at + 1} of ${pdfs.length}` : "The doctor's note"}</h2>${item?.file && item.kind === "pdf" ? '<button class="btn sm" type="button" id="np-pdf">See the PDF</button>' : ""}</div>
+      <div class="np-head"><h2>${item ? `Note ${num(at + 1)} of ${num(pdfs.length)}` : "The doctor's note"}</h2>${hasOriginal(item) ? `<button class="btn sm" type="button" id="np-pdf">${item.kind === "pdf" ? "See the PDF" : "See the original"}</button>` : ""}</div>
+      ${item?.src === "folder" ? `<div class="sub" style="margin:-4px 0 8px;overflow-wrap:anywhere">${esc(item.root + "/" + item.name)}</div>` : ""}
       <div class="note-view" id="note-view" tabindex="0" aria-label="The doctor's note"></div>
     </aside>
     <div class="review-main">
@@ -2388,7 +2750,7 @@ $("#add-case").onclick = async () => {
   cur.saved = true; cur.updated = Date.now(); cur.tester = settings.name;
   const finished = pdfs.find((x) => x.id === cur.pdfItem);
   if (finished) {  // the checks stay with the note, for the Excel results
-    finished.state = "done"; delete finished.draft;
+    finished.state = "done"; finished.caseId = cur.id; delete finished.draft;
     finished.review = { reviews: cur.reviews, missed: cur.missed, possReviews: cur.possReviews || {}, comment: cur.comment || "" };
   }
   delete cur.pdfItem;
@@ -2576,19 +2938,28 @@ $("#copy-summary").onclick = async () => {
 renderConn();
 refreshCount();
 if (cur) renderResult();
-queueStore.get("queue").catch(() => null).then((saved) => {
-  const old = (saved?.pdfs || []).filter((x) => x.text && ["ready", "coding", "coded", "done", "failed", "held"].includes(x.state))
-    .map((x) => ({ ...x, state: x.state === "coding" ? "ready" : x.state }))
-    .map((x) => x.state === "failed" && (x.msg === OFFLINE || x.msg === UNREACHABLE || /starting up/.test(x.msg || "")) ? { ...x, state: "ready", msg: "" } : x);
-  sheets = { ...(saved?.sheets || {}), ...sheets };
+Promise.all([queueStore.items().catch(() => []), queueStore.get("queue").catch(() => null), queueStore.get("sheets").catch(() => null),
+             queueStore.get("roots").catch(() => null)]).then(([items, saved, savedSheets, savedRoots]) => {
+  const migrate = !items?.length && !!saved?.pdfs?.length;  // bench 1.10 and earlier kept the list as one record
+  const back = { coding: "ready", ocr: "scan" };
+  const old = (migrate ? saved.pdfs : items || [])
+    .filter((x) => x.src === "folder" ? x.state !== "removed" : x.text && ["ready", "coding", "coded", "done", "failed", "held"].includes(x.state))
+    .map((x) => ({ ...x, state: x.state === "reading" ? "queued" : back[x.state] || x.state }))
+    .map((x) => x.state === "failed" && (x.msg === OFFLINE || x.msg === UNREACHABLE || /starting up|server is busy/.test(x.msg || "")) ? { ...x, state: "ready", msg: "" } : x)
+    .sort((a, b) => a.id - b.id);
+  sheets = { ...(savedSheets || saved?.sheets || {}), ...sheets };
+  roots = savedRoots || {};
   const top = old.reduce((m, x) => Math.max(m, x.id), 0);
   pdfs.forEach((x) => { x.id += top; });  // anything added in the first instant keeps a distinct number
+  if (!migrate) old.forEach((x) => savedSig.set(x.id, sigOf(x)));
   pdfs = [...old, ...pdfs];
   pdfNext = pdfs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
   pdfOpen = cur && !cur.saved && pdfs.some((x) => x.id === cur.pdfItem) ? cur.pdfItem : null;
   queueLoaded = true;
+  if (migrate) queueStore.del("queue").catch(() => {});
   local.del("tb-queue"); local.del("tb-sheets");
   if (cur) renderResult();
+  if (scanReady() && pdfs.some((x) => x.src === "folder")) sizeOcr();
   pump();
 });
 showTab(location.hash.slice(1) === "list" ? "list" : "test");

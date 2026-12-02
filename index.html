@@ -524,10 +524,57 @@
   details.more h3 { margin: 20px 0 10px; } details.more p.sub { margin: 10px 0 0; }
   .actionbar .wrap { row-gap: 10px; }
   dialog.dlg .form { gap: 16px; } dialog.dlg .row { row-gap: 8px; }
-  #tab-list .card-head .right { gap: 10px; row-gap: 10px; } #tab-list .row { row-gap: 10px; }
+
   /* at 80% a narrower window still has room for the note beside its codes */
   @media (min-width: 801px) and (max-width: 1000px) { .review { grid-template-columns: minmax(0, 420px) minmax(0, 1fr); } .note-pane { position: sticky; } .note-view { max-height: calc(125vh - 300px); } }
   .note-view { max-height: calc(125vh - 300px); }
+  /* 1.12: two screens, the original beside the codes, compact codes */
+  .rv-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 0 10px; font-size: 14px; }
+  .rv-nav .rv-name { font-weight: 600; overflow-wrap: anywhere; }
+  .rv-nav .rv-btns { margin-left: auto; display: flex; gap: 8px; }
+  .path { color: var(--text-2); font-weight: 400; }
+  .add-card { padding: 16px 20px; }
+  .add-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  .add-text { flex: 1 1 320px; min-width: 0; }
+  .add-text h2 { margin: 0 0 2px; font-size: 18px; }
+  .add-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .add-card.dropping { border-color: var(--accent); background: var(--accent-wash); }
+  .paste-box { margin-top: 14px; }
+  .pdf-q { background: var(--surface); margin: 0 0 16px; }
+  #metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .pdf-q-head .lead { display: flex; flex-direction: column; gap: 2px; }
+  .menu { position: relative; display: inline-block; }
+  .menu > summary { list-style: none; }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 9; min-width: 250px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 6px; display: grid; gap: 2px; }
+  .menu-pop button { text-align: left; border: 0; background: none; font: inherit; font-size: 13.5px; padding: 8px 10px; border-radius: 8px; color: var(--text); cursor: pointer; }
+  .menu-pop button:hover { background: var(--surface-2); }
+  .menu-pop button.danger { color: var(--critical); }
+  .menu-pop .sep { height: 1px; background: var(--border); margin: 4px 2px; }
+  .btn.icon { padding: 6px 9px; min-width: 0; color: var(--text-2); }
+  .empty-state { text-align: center; padding: 40px 20px; }
+  .empty-state p { margin: 0 0 16px; color: var(--text-2); }
+  .np-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .np-view button { font-size: 13px; }
+  .orig-view { max-height: calc(125vh - 300px); overflow: auto; }
+  .orig-view img { display: block; width: 100%; height: auto; margin: 0 0 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .pg-break { display: block; border-top: 1px dashed var(--border-strong); margin: 12px 0 4px; padding-top: 4px; font: 600 11px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .nv-h { font-weight: 700; }
+  .section-hint { margin: -6px 0 12px; font-size: 12.5px; color: var(--muted); }
+  .cc { padding: 12px 14px; }
+  .cc-pills:empty { display: none; }
+  .cc-body { margin-top: 8px; gap: 4px 12px; font-size: 13px; }
+  .cc-actions { margin-top: 10px; }
+  .seg.verdict button, .seg.poss-verdict button { padding: 6px 11px; font-size: 13px; }
+  .cc.active { box-shadow: 0 0 0 2px var(--accent); }
+  .codes { gap: 10px; }
+  .slim { padding: 12px 20px; }
+  .slim h2 { font-size: 15px; margin: 0; }
+  .slim .sub { margin-left: 8px; }
+  .info-tabs { margin: 0 0 14px; }
+  .md-none { margin: 10px 0 0; }
+  .kbd-hint { font-size: 12px; color: var(--muted); }
+  @media (max-width: 900px) { .kbd-hint { display: none; } }
   /* ---------- About Orion: the "Powered by Orion" footer button and the About panel it opens.
      Required in every Orion app (ORION-DESIGN.md §2a). The panel is always Night, whatever the app's mode. */
   footer.orion-foot { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; padding: 36px 0 8px; text-align: center; }
@@ -610,28 +657,28 @@
     </header>
     <div class="navrow">
       <nav class="tabs" role="tablist" aria-label="Sections">
-      <button role="tab" data-tab="test" aria-selected="true">Check a note</button>
-      <button role="tab" data-tab="list" aria-selected="false">My finished notes <span class="count" id="list-count">0</span></button>
+      <button role="tab" data-tab="docs" aria-selected="true">Documents <span class="count" id="docs-count">0</span></button>
+      <button role="tab" data-tab="review" aria-selected="false">Check notes <span class="count" id="ready-count">0</span></button>
     </nav>
-      <ol class="journey" id="journey" aria-label="Your progress on this note"></ol>
+      <div class="rv-nav" id="rv-nav" hidden></div>
     </div>
   </div>
 </div>
 
 <main class="wrap">
-  <!-- ============================== TEST -->
-  <section id="tab-test" role="tabpanel">
+  <!-- ============================== DOCUMENTS -->
+  <section id="tab-docs" role="tabpanel">
     <div class="card" id="welcome" hidden>
       <div class="welcome-grid"><div>
       <h1>Welcome to the test bench</h1>
       <p style="max-width:720px;margin:6px 0 0">Here's how it works:</p>
       <ol class="steps">
-        <li>Add your notes. You can add many at once.</li>
-        <li>The tool suggests ICD-10 codes for each note.</li>
-        <li>Check the notes one by one, and tell us which codes are right or wrong.</li>
-        <li>When you've finished your notes, download your report and email it to Triman.</li>
+        <li>Add documents: a whole folder, single files, or a pasted note.</li>
+        <li>The tool reads each one and suggests its ICD-10 codes.</li>
+        <li>Check each note: say whether each code is right, and add any it missed.</li>
+        <li>Download the results as an Excel file whenever you like.</li>
       </ol>
-      <p style="max-width:720px">To begin, enter your name and the ICD-10 Coder's <b>address and key</b> Triman gave you.</p>
+      <p style="max-width:720px">To begin, open Settings and enter your name, and the <b>address and key</b> Triman gave you.</p>
       <button class="btn primary lg" type="button" data-open-settings>Open Settings</button>
       </div>
       <svg class="welcome-art" viewBox="0 0 320 130" fill="none" aria-hidden="true">
@@ -647,61 +694,46 @@
       </svg></div>
     </div>
 
-    <div class="card" data-step="1">
-      <div class="card-head">
-        <h2><span class="step">1</span>Add your notes</h2>
-        <span class="sub">Add as many notes as you like, then check them one by one. Use de-identified notes only.</span>
-      </div>
-      <div class="dropzone" id="dropzone">
-        <svg class="dz-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 6h16l10 10v26H12z" fill="var(--surface)"/><path d="M28 6v10h10"/>
-          <g class="dz-arrow"><path d="M25 37V24M19.5 29.5L25 24l5.5 5.5" stroke="var(--rigel)"/></g>
-        </svg>
-        <span class="dz-text"><b>Drop your note files here</b><span class="sub">PDF, fax (TIFF), picture or text files (one note in each), or an Excel file (one note in each row). For a whole folder of documents and its subfolders, press <b>Choose a folder</b>. The codes are fetched for you.</span></span>
-        <span class="dz-btns"><button class="btn primary" type="button" id="folder-btn">Choose a folder</button>
-        <label class="btn" for="pdf-input" tabindex="0" id="pdf-label">Choose files</label></span>
+    <div class="card add-card" id="add-card">
+      <div class="add-row">
+        <div class="add-text"><h2>Add documents</h2>
+          <span class="sub">A whole folder with its subfolders, or single files: PDF, fax (TIFF), picture, text, or an Excel file with one note in each row. You can also drop files here.</span></div>
+        <div class="add-btns">
+          <button class="btn primary" type="button" id="folder-btn">Choose a folder</button>
+          <label class="btn" for="pdf-input" tabindex="0" id="pdf-label">Choose files</label>
+          <button class="btn" type="button" id="paste-btn" aria-expanded="false" aria-controls="paste-box">Paste a note</button>
+        </div>
         <input type="file" id="pdf-input" accept=".pdf,.tif,.tiff,.png,.jpg,.jpeg,.txt,.md,.html,.htm,.xlsx,.xls,.csv,application/pdf,image/tiff,image/png,image/jpeg,text/plain,text/markdown,text/html,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple hidden>
         <input type="file" id="folder-input" webkitdirectory multiple hidden>
       </div>
-      <textarea id="note" spellcheck="false" placeholder="Or paste one note's text here…" aria-label="Paste a note"></textarea>
-      <div class="paste-row"><button class="btn" id="add-pasted" type="button">Add this note</button></div>
-      <div class="pdf-q" id="pdf-q" hidden></div>
-    </div>
-
-    <div id="result" hidden></div>
-  </section>
-
-  <!-- ============================== LIST -->
-  <section id="tab-list" role="tabpanel" hidden>
-    <div class="card-head" style="margin-bottom:16px">
-      <h1>My finished notes</h1>
-      <span class="sub">When you're done, press Download my report and email the file to Triman. Click a note to open it again.</span>
-      <span class="right">
-        <button class="btn" id="copy-summary" type="button">Copy a summary for my email</button>
-        <button class="btn primary" id="export-md" type="button">Download my report</button>
-      </span>
-    </div>
-    <div class="tiles list-metrics" id="metrics"></div>
-    <p class="sub" id="metric-line" style="margin:-4px 0 16px"></p>
-    <div class="card">
-      <div class="table-wrap"><table id="cases"></table></div>
-      <div class="row" style="margin-top:14px">
-        <span class="hint" style="margin:0">These notes are saved on this computer, in this browser, until you delete them.</span>
-        <span class="spacer"></span>
-        <button class="btn sm" id="export-json" type="button">Download data file (only if Triman asks)</button>
-        <button class="btn sm danger" id="clear-list" type="button">Delete all my notes</button>
+      <div class="paste-box" id="paste-box" hidden>
+        <textarea id="note" spellcheck="false" placeholder="Paste one note's text here…" aria-label="Paste a note"></textarea>
+        <div class="paste-row"><button class="btn" id="add-pasted" type="button">Add this note</button></div>
       </div>
     </div>
-    <details class="card fold" style="border-top:1px solid var(--border);padding:16px 20px">
-      <summary>What the numbers mean</summary>
-      <dl class="cc-body" style="margin:12px 0 0">
-        <dt>Accuracy</dt><dd>Of the codes from the assessment and plan, how many you left as correct. Suggested codes from the rest of the note are counted on their own.</dd>
-        <dt>Completeness</dt><dd>Of all the codes the note needed (the correct ones plus the ones you added), how many the coder found.</dd>
-        <dt>Overall score</dt><dd>Accuracy and completeness combined into one number. 100% means every code right and none missing.</dd>
-        <dt>Notes fully right</dt><dd>Notes where you changed nothing.</dd>
-        <dt>Review flags</dt><dd>Of the codes you marked wrong, the share the coder had already flagged for a person to check.</dd>
-      </dl>
-    </details>
+
+    <div class="pdf-q" id="pdf-q" hidden></div>
+
+    <div class="card" id="scores" hidden>
+      <div class="card-head"><h2>Results so far</h2><span class="sub" id="metric-line"></span></div>
+      <div class="tiles list-metrics" id="metrics"></div>
+      <details class="fold">
+        <summary>What the numbers mean</summary>
+        <dl class="cc-body" style="margin:12px 0 0">
+          <dt>Accuracy</dt><dd>Of the codes from the assessment and plan that you checked, how many were right. Codes you didn't check are left out.</dd>
+          <dt>Completeness</dt><dd>Of the codes the notes needed (the right ones plus the ones you added), how many the coder found.</dd>
+          <dt>Overall score</dt><dd>Accuracy and completeness combined into one number. 100% means every checked code right and none missing.</dd>
+          <dt>Notes fully right</dt><dd>Notes where you checked every code and changed nothing.</dd>
+          <dt>Codes checked</dt><dd>How many of the coder's codes you marked. A code you leave unmarked counts as not checked, never as right.</dd>
+        </dl>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================== CHECK NOTES -->
+  <section id="tab-review" role="tabpanel" hidden>
+    <div class="card empty-state" id="review-empty"></div>
+    <div id="result" hidden></div>
   </section>
 
   <footer class="orion-foot">
@@ -714,7 +746,8 @@
   <div class="wrap">
     <span class="tally" id="tally"></span>
     <span class="spacer"></span>
-    <button class="btn" id="discard" type="button">Throw away my checks</button>
+    <button class="btn ghost sm" id="discard" type="button">Throw away my checks</button>
+    <button class="btn" id="mark-rest" type="button">Mark the unchecked codes correct</button>
     <button class="btn primary" id="add-case" type="button">Finish this note</button>
   </div>
 </div>
@@ -723,28 +756,28 @@
   <form method="dialog" id="settings-form">
     <div class="dlg-head">
       <h2>Settings</h2>
-      <p class="sub" style="margin:0">Fill in a service to switch it on; leave it empty and it stays off. One machine serving both models can go in both with the same address and key. Everything stays in this browser.</p>
+      <p class="sub" style="margin:0">Enter the addresses and keys Triman gave you. Usually both parts use the same address and key. Everything is kept in this browser only.</p>
     </div>
     <div class="dlg-body">
-      <label class="field">Your name<input type="text" id="s-name" autocomplete="name" placeholder="Your name"><small>Shown on your report.</small></label>
+      <label class="field">Your name<input type="text" id="s-name" autocomplete="name" placeholder="Your name"><small>Shown on your results.</small></label>
+      <label class="field">Type of notes<select id="s-setting"><option value="outpatient">Office visits (the usual choice)</option><option value="inpatient">Hospital stays</option></select></label>
 
       <section class="sec">
         <div class="sec-head"><h3>ICD-10 Coder</h3><span class="pill" id="st-code"></span></div>
-        <p class="sub" style="margin:0">Gets the codes for each note.</p>
+        <p class="sub" style="margin:0">Finds the codes for each note.</p>
         <label class="field"><span class="row" style="justify-content:space-between">Address<button class="linkish" id="s-coder-ours" type="button">Use our coding server</button></span><input type="text" inputmode="url" id="s-coder-url" spellcheck="false" autocomplete="off" placeholder="Paste the server's address"></label>
         <label class="field">Key<input type="password" id="s-coder-key" autocomplete="off" spellcheck="false" placeholder="Paste the key here"></label>
-        <label class="field">Model<select id="s-coder-model"><option value="">Filled in once the server is checked</option></select></label>
         <div class="check"><span class="sub" id="s-coder-result"></span><button class="btn sm" id="s-coder-test" type="button">Check again</button></div>
-        <label class="field">Type of notes<select id="s-setting"><option value="outpatient">Office visits (the usual choice)</option><option value="inpatient">Hospital stays</option></select></label>
+        <details class="fold"><summary>Advanced</summary><label class="field" style="margin-top:10px">Model<select id="s-coder-model"><option value="">Filled in once the server is checked</option></select></label></details>
       </section>
 
       <section class="sec">
-        <div class="sec-head"><h3>OCR</h3><span class="pill" id="st-scan"></span></div>
-        <p class="sub" style="margin:0">Reads scanned PDFs. PDFs with real text are read in your browser and don't need it.</p>
+        <div class="sec-head"><h3>Reading scans (OCR)</h3><span class="pill" id="st-scan"></span></div>
+        <p class="sub" style="margin:0">Reads scanned PDFs, faxes and pictures. Typed PDFs and text files are read in your browser and don't need it.</p>
         <label class="field"><span class="row" style="justify-content:space-between">Address<button class="linkish" id="s-ocr-same" type="button">Same as ICD-10 Coder</button></span><input type="text" inputmode="url" id="s-ocr-url" spellcheck="false" autocomplete="off" placeholder="Paste the server's address"></label>
         <label class="field">Key<input type="password" id="s-ocr-key" autocomplete="off" spellcheck="false" placeholder="Paste the key here"></label>
-        <label class="field">Model<select id="s-ocr-model"><option value="">Filled in once the server is checked</option></select><small>The newest Chandra is picked for you; it gets Chandra's own layout reading.</small></label>
         <div class="check"><span class="sub" id="s-ocr-result"></span><button class="btn sm" id="s-ocr-load" type="button">Check again</button></div>
+        <details class="fold"><summary>Advanced</summary><label class="field" style="margin-top:10px">Model<select id="s-ocr-model"><option value="">Filled in once the server is checked</option></select><small>The newest Chandra is picked for you.</small></label></details>
       </section>
     </div>
     <div class="dlg-foot"><button class="btn" value="cancel" type="submit">Cancel</button><button class="btn primary" value="save" type="submit" id="s-save">Save</button></div>
@@ -783,7 +816,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.11.0", build: "317106b35d39" };
+const APP = { version: "1.12.0", build: "69be40f15c23" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1045,41 +1078,53 @@ $("#settings-dlg").addEventListener("close", () => {
 
 // ---------------------------------------------------------------- tabs
 
-const JOURNEY = ["Add notes", "Visit codes", "Suggestions", "Possible conditions", "Anything missing", "Finish"];
-let journeyAt = 0;
+// where you are in the note being checked: its name, how many are ready, and the way to the one before or after
+function reviewList() { return pdfs.filter((x) => x.result && (x.state === "coded" || x.state === "done")); }
+const curItem = () => cur && (pdfs.find((x) => x.id === cur.pdfItem) || pdfs.find((x) => x.caseId && x.caseId === cur.id));
 function renderJourney() {
-  let at = 1;
-  if (cur && !$("#tab-test").hidden) {
-    const line = $(".topbar").getBoundingClientRect().bottom + 140;
-    $$("[data-step]").forEach((c) => { if (c.getBoundingClientRect().top <= line) at = +c.dataset.step; });
-    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 160) at = 6;
-  }
-  $$("[data-step]").forEach((c) => c.classList.toggle("current", +c.dataset.step === at));
-  if (at === journeyAt && $("#journey").dataset.has === String(!!cur)) return;
-  journeyAt = at; $("#journey").dataset.has = String(!!cur);
-  $("#journey").innerHTML = JOURNEY.map((t, i) => {
-    const n = i + 1, state = n < at ? "done" : n === at ? "current" : "";
-    return `<li class="${state}" ${n === at ? 'aria-current="step"' : ""}><button type="button" data-go="${n}" ${!cur && n > 1 ? "disabled" : ""}><i>${n < at ? "\u2713" : n}</i><span>${t}</span></button></li>`;
-  }).join("");
+  const nav = $("#rv-nav"), on = !!cur && !$("#tab-review").hidden;
+  nav.hidden = !on;
+  if (!on) return;
+  const item = curItem(), list = reviewList(), at = item ? list.indexOf(item) : -1, ready = pdfs.filter((x) => x.state === "coded").length;
+  const label = item ? `${item.src === "folder" ? `<span class="path">${esc(item.root)}/</span>` : ""}${esc(item.name)}` : esc(cur.name || firstLine(cur.note) || "A finished note");
+  nav.innerHTML = `<span class="rv-name">${label}</span>
+    <span class="sub">${cur.saved ? "Finished · " : ""}${at >= 0 ? `${num(at + 1)} of ${num(list.length)} with codes · ` : ""}${num(ready)} ready to check</span>
+    <span class="rv-btns"><button class="btn sm" type="button" data-rv="prev" ${at <= 0 ? "disabled" : ""}>‹ Previous</button>
+      <button class="btn sm" type="button" data-rv="next" ${at < 0 || at >= list.length - 1 ? "disabled" : ""}>Next ›</button></span>`;
 }
-let journeyQueued = false;
-addEventListener("scroll", () => { if (journeyQueued || !cur) return; journeyQueued = true; requestAnimationFrame(() => { journeyQueued = false; renderJourney(); }); }, { passive: true });
-$("#journey").onclick = (e) => {
-  const b = e.target.closest("[data-go]");
+$("#rv-nav").onclick = (e) => {
+  const b = e.target.closest("[data-rv]");
   if (!b) return;
-  const n = +b.dataset.go;
-  if (n === 6) { $("#add-case").focus({ preventScroll: true }); scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" }); return; }
-  $(`[data-step="${n}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const list = reviewList(), at = list.indexOf(curItem());
+  const go = list[at + (b.dataset.rv === "next" ? 1 : -1)];
+  if (go) openAny(go);
 };
+function renderReviewEmpty() {
+  const ready = pdfs.filter((x) => x.state === "coded").length, working = pdfs.some((x) => ["queued", "reading", "ocr", "ready", "coding"].includes(x.state) || (x.state === "scan" && x.auto && !x.failed));
+  $("#review-empty").hidden = !!cur;
+  $("#review-empty").innerHTML = ready ? `<p>No note is open. ${num(ready)} ${ready === 1 ? "is" : "are"} ready to check.</p><button class="btn primary lg" type="button" data-next-note>Check the next note</button>`
+    : working ? "<p>No note is ready to check yet. The first ones are being read and coded; they'll appear here as soon as they're ready.</p>"
+    : '<p>No notes to check. Add documents on the Documents screen.</p><button class="btn" type="button" data-tab-go="docs">Go to Documents</button>';
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-next-note]")) { const n = nextReady(); if (n) openItem(n); else toast("No note is ready to check yet.", "err"); }
+  const go = e.target.closest("[data-tab-go]");
+  if (go) showTab(go.dataset.tabGo);
+});
+/** The next note to check: the first one ready after the one just checked, in folder order (or the first one ready). */
+function nextReady(after) {
+  const at = after ? pdfs.indexOf(after) : -1;
+  return pdfs.find((x, i) => i > at && x.state === "coded" && x.id !== cur?.pdfItem) || pdfs.find((x) => x.state === "coded" && x.id !== cur?.pdfItem);
+}
 
 function showTab(name) {
+  if (name === "list") { name = "docs"; qView = "done"; renderPdfs(); }  // the finished notes are a part of the Documents screen now
+  if (name !== "review") name = "docs";
   $$("nav.tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-  $("#tab-test").hidden = name !== "test";
-  $("#tab-list").hidden = name !== "list";
-  $("#actionbar").hidden = name !== "test" || !cur;
-  $("#journey").hidden = name !== "test";
-  renderJourney();
-  if (name === "list") renderList();
+  $("#tab-docs").hidden = name !== "docs";
+  $("#tab-review").hidden = name !== "review";
+  $("#actionbar").hidden = name !== "review" || !cur;
+  renderReviewEmpty(); renderJourney();
   if (location.hash.slice(1) !== name) history.replaceState(null, "", "#" + name);
 }
 $$("nav.tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -1581,7 +1626,6 @@ async function codeItem(item) {
     item.result = mergeResults(visit.result, (all || visit).result);
     item.model = visit.model; item.server = serverName(); item.setting = setting; item.ms = Math.round(performance.now() - t0);
     item.state = "coded";
-    if (!cur) openItem(item, false);
   } catch (err) {
     if (item.state !== "coding") return;  // removed while waiting
     if (err?.off || unreachable(err)) {  // the coder is off: this note waits with the rest
@@ -1611,17 +1655,27 @@ function stash() {
   const item = cur && !cur.saved && pdfs.find((x) => x.id === cur.pdfItem);
   if (item) item.draft = cur;
 }
-function openItem(item, scroll = true) {
+function openItem(item, go = true) {
   if (!item?.result) return;
   stash();
   cur = item.draft || { id: crypto.randomUUID(), created: Date.now(), source: item.via || "pasted", ocrModel: item.ocrModel, pdfItem: item.id, note: item.text,
+    name: item.src === "folder" ? item.root + "/" + item.name : item.name,
     options: { setting: item.setting || "outpatient", scope: "both" }, result: item.result, ms: item.ms, model: item.model || MODEL, server: item.server,
     reviews: {}, missed: [], comment: "", saved: false };
-  pdfOpen = item.id;
+  pdfOpen = item.id; activeCode = 0;
   local.set("tb-draft", cur);
   renderPdfs(); renderResult();
-  if (scroll) $("#result").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (go) { showTab("review"); scrollTo({ top: 0 }); }
 }
+/** A finished note, opened again to look at or change its checks. */
+async function openCase(id) {
+  const c = finishedCases.find((k) => k.id === id) || (await db.all()).find((k) => k.id === id);
+  if (!c) { toast("That note's checks couldn't be found.", "err"); return; }
+  stash();
+  cur = structuredClone(c); pdfOpen = null; activeCode = 0;
+  renderPdfs(); renderResult(); showTab("review"); scrollTo({ top: 0 });
+}
+const openAny = (x) => (x.state === "done" && x.caseId ? openCase(x.caseId) : openItem(x));
 
 async function localRead(item) {
   try {
@@ -1796,31 +1850,38 @@ const Q_VIEWS = [
   ["working", "Being worked on", (x) => x.state === "reading" || x.state === "ocr" || x.state === "coding"],
   ["waiting", "Waiting", (x) => x.state === "queued" || x.state === "ready" || x.state === "held" || (x.state === "scan" && !x.failed)],
   ["problems", "Problems", (x) => x.state === "error" || x.state === "failed" || (x.state === "scan" && x.failed)],
-  ["done", "Finished", (x) => x.state === "done"],
+  ["done", "Finished", () => false],  // the finished notes themselves (they stay after their document is removed)
   ["all", "All", () => true]];
-let qView = local.get("tb-qview", "all"), qShow = Q_PAGE;
+let qView = local.get("tb-qview", "all"), qShow = Q_PAGE, finishedCases = [];
 const isProblem = Q_VIEWS[3][2];
 function drawPdfs() {
   // the list survives a reload (the note's text and its codes; the folders' files are opened again from the folder)
   saveQueue();
-  const box = $("#pdf-q");
-  box.hidden = !pdfs.length;
-  if (!pdfs.length) { box.innerHTML = ""; return; }
-  const scans = pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x)), failed = pdfs.filter((x) => x.state === "failed");
-  const done = pdfs.filter((x) => x.state === "done").length, waiting = pdfs.some((x) => x.state === "ready");
+  const box = $("#pdf-q"), coded = pdfs.filter((x) => x.state === "coded").length;
+  $("#docs-count").textContent = num(pdfs.length);
+  $("#ready-count").textContent = num(coded);
+  box.hidden = !pdfs.length && !finishedCases.length;
+  renderReviewEmpty();
+  if (box.hidden) { box.innerHTML = ""; return; }
+  const openMenu = $("details.menu[open]", box)?.dataset.menu;  // a menu stays open while the list is redrawn
+  const scans = pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x));
+  const waiting = pdfs.some((x) => x.state === "ready");
   const folderWork = pdfs.some((x) => x.state === "queued" || x.state === "reading" || x.state === "ocr" || (x.state === "scan" && x.auto && !x.failed));
   const working = folderWork || pdfs.some((x) => ["ready", "coding"].includes(x.state)), held = pdfs.filter((x) => x.state === "held").length;
-  const have = pdfs.filter((x) => x.result).length, problems = pdfs.filter(isProblem).length;
+  const have = pdfs.filter((x) => x.result).length, problems = pdfs.filter(isProblem).length, done = pdfs.filter((x) => x.state === "done").length;
   const pill = { queued: `<span class="pill">${paused ? "Paused" : "Waiting its turn"}</span>`, reading: `<span class="pill">Opening…</span>`,
-                 scan: `<span class="pill warn">Scanned: needs reading</span>`, ocr: `<span class="pill accent"><span class="spinner"></span>OCR is reading…</span>`,
+                 scan: `<span class="pill warn">Scanned: needs reading</span>`, ocr: `<span class="pill accent"><span class="spinner"></span>Reading…</span>`,
                  ready: `<span class="pill">${paused ? "Paused" : offline ? "Waiting for the coder" : "Waiting its turn"}</span>`, coding: `<span class="pill accent"><span class="spinner"></span>Getting codes…</span>`,
                  held: `<span class="pill">Stopped</span>`,
                  coded: `<span class="pill good">Ready to check</span>`, done: `<span class="pill">✓ Finished</span>`,
                  error: `<span class="pill warn">Can't read</span>`, failed: `<span class="pill warn">No codes yet</span>` };
   const pillOf = (x) => x.state !== "scan" || !x.auto ? pill[x.state]
-    : x.failed ? `<span class="pill warn">Couldn't be read</span>` : `<span class="pill">${paused ? "Paused" : ocrHold || ocrWait ? "Waiting for the OCR" : "Waiting for the OCR"}</span>`;
-  const long = pdfs.length > Q_LONG, view = Q_VIEWS.find((v) => v[0] === qView) || Q_VIEWS[5];
-  const shown = long ? pdfs.map((x, i) => [x, i]).filter(([x]) => view[2](x)) : pdfs.map((x, i) => [x, i]);
+    : x.failed ? `<span class="pill warn">Couldn't be read</span>` : `<span class="pill">${paused ? "Paused" : "Waiting to be read"}</span>`;
+  const long = pdfs.length > Q_LONG, chips = long || finishedCases.length > 0;
+  const view = chips ? Q_VIEWS.find((v) => v[0] === qView) || Q_VIEWS[5] : Q_VIEWS[5];
+  const finishedView = view[0] === "done";
+  const shown = finishedView ? finishedCases.map((c, i) => [c, i]).reverse() : pdfs.map((x, i) => [x, i]).filter(([x]) => view[2](x));
+  const paged = long || finishedCases.length > Q_PAGE;
   const left = long && working ? timeLeft() : "";
   const lockedRoots = [...locked].filter((r) => pdfs.some((x) => x.root === r && !["done", "coded", "error"].includes(x.state) && !x.text));
   const name = (x) => {
@@ -1828,45 +1889,67 @@ function drawPdfs() {
     return at < 0 ? esc(x.name) : `<span class="path">${esc(x.name.slice(0, at + 1))}</span>${esc(x.name.slice(at + 1))}`;
   };
   const waitsTurn = (x) => x.state === "queued" || x.state === "ready" || (x.state === "scan" && x.auto && !x.failed);
-  box.innerHTML = `<div class="pdf-q-head"><b>Your notes</b><span class="sub">${long ? num(pdfs.length) + " documents · " : ""}${num(have)} of ${num(pdfs.length)} have codes · ${num(done)} checked${working ? (paused ? " · <b>Paused</b>" : offline ? " · waiting for the coder" : " · working…") : ""}${left ? " · " + left : ""}</span>
+  const status = pdfs.length ? `${num(have)} of ${num(pdfs.length)} have codes · ${num(done)} checked${working ? (paused ? " · <b>Paused</b>" : offline ? " · waiting for the coder" : " · working…") : ""}${left ? " · " + left : ""}`
+    : `${num(finishedCases.length)} finished note${finishedCases.length === 1 ? "" : "s"}`;
+  const more = [
+    working && !folderWork ? '<button type="button" data-q-cancel>Stop getting codes</button>' : "",
+    held ? `<button type="button" data-q-rest>Get codes for the ${held === 1 ? "stopped note" : num(held) + " stopped notes"}</button>` : "",
+    scans.length && scanReady() ? `<button type="button" data-pdf-all>Read the ${num(scans.length)} scan${scans.length === 1 ? "" : "s"} waiting</button>` : "",
+    problems ? `<button type="button" data-q-problems>Try all ${num(problems)} problem${problems === 1 ? "" : "s"} again</button>` : "",
+    pdfs.length ? '<div class="sep"></div><button type="button" class="danger" data-pdf-clear>Remove all documents…</button>' : "",
+    finishedCases.length ? '<button type="button" class="danger" data-case-clear>Delete all finished notes…</button>' : "",
+  ].filter(Boolean).join("");
+  box.innerHTML = `<div class="pdf-q-head"><span class="lead"><b>Your documents</b><span class="sub">${status}</span></span>
       <span class="right">
+      ${coded ? `<button class="btn sm primary" type="button" data-next-note>Check the next note (${num(coded)} ready)</button>` : ""}
       ${working && !paused && codingReady() ? '<button class="btn sm" type="button" data-q-pause>Pause</button>' : ""}
       ${working && paused ? '<button class="btn sm soft" type="button" data-q-resume>Resume</button>' : ""}
-      ${working && !folderWork ? '<button class="btn sm" type="button" data-q-cancel>Cancel</button>' : ""}
-      ${held ? `<button class="btn sm soft" type="button" data-q-rest>Get codes for the ${held === 1 ? "stopped note" : held + " stopped notes"}</button>` : ""}
-      ${scans.length && scanReady() ? `<button class="btn sm soft" type="button" data-pdf-all>Read ${scans.length} scan${scans.length === 1 ? "" : "s"} with ${readerName()}</button>` : ""}
-      ${scans.length && !scanReady() ? `<button class="btn sm soft" type="button" data-open-settings>Set up OCR in Settings to read scans</button>` : ""}
-      ${problems > 1 || (problems && long) ? `<button class="btn sm soft" type="button" data-q-problems>Try all ${num(problems)} problem${problems === 1 ? "" : "s"} again</button>` : ""}
-      ${pdfs.some((x) => x.result) ? '<button class="btn sm" type="button" data-pdf-xlsx>Download results (Excel)</button>' : ""}
-      <button class="btn sm" type="button" data-pdf-clear>Remove all</button></span></div>
+      ${have || finishedCases.length ? `<details class="menu" data-menu="dl"><summary class="btn sm">Download ▾</summary><div class="menu-pop">
+        <button type="button" data-dl="xlsx"><b>Results (Excel)</b><br><span class="sub">Every note's codes and your checks</span></button>
+        ${finishedCases.length ? `<button type="button" data-dl="md">Report for Triman (.md)</button><button type="button" data-dl="copy">Copy a summary for an email</button><button type="button" data-dl="json">Data file (only if Triman asks)</button>` : ""}
+        </div></details>` : ""}
+      ${more ? `<details class="menu" data-menu="more"><summary class="btn sm" aria-label="More actions">More ▾</summary><div class="menu-pop">${more}</div></details>` : ""}
+      </span></div>
     ${long ? `<div class="q-progress" role="progressbar" aria-label="Documents with codes" aria-valuemin="0" aria-valuemax="${pdfs.length}" aria-valuenow="${have}"><i style="width:${(have / pdfs.length * 100).toFixed(1)}%"></i></div>` : ""}
     ${lockedRoots.map((r) => `<div class="pdf-row off" role="alert"><span class="msg">Your list has documents from the folder “${esc(r)}” still to read. Let the bench see that folder again to carry on.</span><button class="btn sm primary" type="button" data-q-access="${esc(r)}">Carry on with “${esc(r)}”</button></div>`).join("")}
     ${ocrHold && working ? `<div class="pdf-row off" role="alert"><span class="msg">Reading scans has stopped: ${esc(ocrHold)}</span><button class="btn sm" type="button" data-open-settings>Open Settings</button></div>` : ""}
     ${ocrWait && working && !ocrHold ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(ocrWait)} The scans wait, and the bench tries again by itself in a minute or so. Nothing is lost.</span></div>` : ""}
     ${offline && working ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(offline)}</span><button class="btn sm" type="button" data-q-recheck>Check again</button></div>` : ""}
     ${waiting && !codingReady() ? `<div class="pdf-row"><span class="msg">Set up the ICD-10 Coder in Settings to get the codes for these notes.</span><button class="btn sm soft" type="button" data-open-settings>Open Settings</button></div>` : ""}
-    ${scans.length ? `<div class="pdf-row"><span class="msg">Reading a scan sends its pages, as pictures, to the OCR server${settings.ocrModel ? ` (${esc(settings.ocrModel)})` : ""}. Nothing is sent until you press the button.</span></div>` : ""}
-    ${working && long ? `<div class="pdf-row"><span class="msg">Keep this tab open while the documents are worked on. You can check each one as soon as it's ready, under <b>Ready to check</b>.</span></div>` : ""}
-    ${long ? `<div class="q-bar" role="group" aria-label="Show">${Q_VIEWS.map(([k, label, f]) => `<button class="q-chip" type="button" data-q-view="${k}" aria-pressed="${k === view[0]}">${label} <b>${num(k === "all" ? pdfs.length : pdfs.filter(f).length)}</b></button>`).join("")}</div>` : ""}
-    ${long && !shown.length ? `<div class="pdf-row"><span class="msg">None right now.</span></div>` : ""}
-    ${shown.slice(0, long ? qShow : shown.length).map(([x, i]) => `<div class="pdf-row ${x.id === pdfOpen ? "open" : ""}">
-      <span class="name"><b>${i + 1}.</b> ${name(x)}${x.pages ? ` <span class="sub">· ${x.pages} page${x.pages === 1 ? "" : "s"}</span>` : ""}</span>
-      ${x.id === pdfOpen && x.state === "coded" ? `<span class="pill accent">Open below</span>` : pillOf(x)}
+    ${scans.length ? `<div class="pdf-row"><span class="msg">${num(scans.length)} scan${scans.length === 1 ? " needs" : "s need"} reading. Reading sends the pages, as pictures, to the OCR server${settings.ocrModel ? ` (${esc(settings.ocrModel)})` : ""}; nothing is sent until you press the button.</span>${scanReady() ? `<button class="btn sm soft" type="button" data-pdf-all>Read ${scans.length === 1 ? "it" : "them"}</button>` : '<button class="btn sm soft" type="button" data-open-settings>Set up OCR in Settings</button>'}</div>` : ""}
+    ${working && long ? `<div class="pdf-row"><span class="msg">Keep this tab open while the documents are worked on. You can check each note as soon as it's ready.</span></div>` : ""}
+    ${chips ? `<div class="q-bar" role="group" aria-label="Show">${Q_VIEWS.map(([k, label, f]) => `<button class="q-chip" type="button" data-q-view="${k}" aria-pressed="${k === view[0]}">${label} <b>${num(k === "all" ? pdfs.length : k === "done" ? finishedCases.length : pdfs.filter(f).length)}</b></button>`).join("")}</div>` : ""}
+    ${!shown.length ? `<div class="pdf-row"><span class="msg">${finishedView ? "No finished notes yet." : "None right now."}</span></div>` : ""}
+    ${shown.slice(0, paged ? qShow : shown.length).map(([x, i]) => finishedView ? caseRow(x) : `<div class="pdf-row ${x.id === pdfOpen ? "open" : ""}">
+      <span class="name"><b>${num(i + 1)}.</b> ${name(x)}${x.pages ? ` <span class="sub">· ${x.pages} page${x.pages === 1 ? "" : "s"}</span>` : ""}</span>
+      ${x.id === pdfOpen && x.state === "coded" ? `<span class="pill accent">Open</span>` : pillOf(x)}
       <span class="acts">
-        ${x.state === "coded" && x.id !== pdfOpen ? `<button class="btn sm soft" type="button" data-pdf-open="${x.id}">Check this note</button>` : ""}
-        ${x.state === "done" ? `<button class="btn sm" type="button" data-q-again="${x.id}">See my checks</button>` : ""}
+        ${x.state === "coded" ? `<button class="btn sm soft" type="button" data-pdf-open="${x.id}">${x.id === pdfOpen ? "Go back to it" : "Check this note"}</button>` : ""}
+        ${x.state === "done" ? `<button class="btn sm" type="button" data-q-again="${x.id}">Open</button>` : ""}
         ${waitsTurn(x) && !paused && long ? `<button class="btn sm" type="button" data-q-first="${x.id}">Do this one next</button>` : ""}
         ${x.state === "failed" ? `<button class="btn sm soft" type="button" data-pdf-retry="${x.id}">Try again</button>` : ""}
         ${x.state === "error" && x.src === "folder" ? `<button class="btn sm soft" type="button" data-q-reopen="${x.id}">Try again</button>` : ""}
         ${x.state === "held" ? `<button class="btn sm soft" type="button" data-pdf-retry="${x.id}">Get codes</button>` : ""}
-        ${x.state === "scan" && (!x.auto || x.failed) && hasOriginal(x) && scanReady() ? `<button class="btn sm" type="button" data-pdf-read="${x.id}">${x.failed ? "Try again" : "Read with " + readerName()}</button>` : ""}
-        ${x.state === "ocr" ? `<button class="btn sm" type="button" data-pdf-cancel="${x.id}">Cancel</button>` : ""}
-        ${hasOriginal(x) && x.state !== "error" ? `<button class="btn sm" type="button" data-pdf-view="${x.id}">${x.kind === "pdf" ? "See the PDF" : "See the original"}</button>` : ""}
-        <button class="btn sm" type="button" data-pdf-remove="${x.id}" aria-label="Remove ${esc(x.name)}">Remove</button>
+        ${x.state === "scan" && (!x.auto || x.failed) && hasOriginal(x) && scanReady() ? `<button class="btn sm" type="button" data-pdf-read="${x.id}">${x.failed ? "Try again" : "Read it"}</button>` : ""}
+        ${x.state === "ocr" ? `<button class="btn sm" type="button" data-pdf-cancel="${x.id}">Stop</button>` : ""}
+        <button class="btn sm icon" type="button" data-pdf-remove="${x.id}" title="Remove from the list" aria-label="Remove ${esc(x.name)}">✕</button>
       </span>
-      ${x.msg ? `<span class="msg">${esc(x.msg)}</span>` : ""}</div>`).join("")}
-    ${long && shown.length > qShow ? `<div class="pdf-row more"><button class="btn sm" type="button" data-q-more>Show ${Math.min(Q_PAGE, shown.length - qShow)} more (${num(shown.length - qShow)} not shown)</button></div>` : ""}`;
+      ${x.msg && x.state !== "ocr" && x.state !== "ready" ? `<span class="msg">${esc(x.msg)}</span>` : x.state === "ocr" && x.msg ? `<span class="msg">${esc(x.msg)}</span>` : ""}</div>`).join("")}
+    ${paged && shown.length > qShow ? `<div class="pdf-row more"><button class="btn sm" type="button" data-q-more>Show ${Math.min(Q_PAGE, shown.length - qShow)} more (${num(shown.length - qShow)} not shown)</button></div>` : ""}`;
+  if (openMenu) { const m = $(`details.menu[data-menu="${openMenu}"]`, box); if (m) m.open = true; }
 }
+/** A finished note in the Finished list. */
+function caseRow(c) {
+  const t = tally(c), all = (c.result.codes || []).length;
+  const summary = t.exact ? '<span class="pill good">All correct</span>'
+    : `<span class="pill ${t.wrong || t.missed || t.sugNo ? "bad" : ""}">${[t.wrong + t.sugNo ? `${t.wrong + t.sugNo} changed` : "", t.missed ? `${t.missed} added` : "", t.unchecked + t.sugUnchecked ? `${t.unchecked + t.sugUnchecked} not checked` : ""].filter(Boolean).join(" · ") || "Checked"}</span>`;
+  return `<div class="pdf-row"><span class="name">${esc(c.name || firstLine(c.note))} <span class="sub">· ${all} code${all === 1 ? "" : "s"} · ${fmtDate(c.updated || c.created)}</span></span>${summary}
+    <span class="acts"><button class="btn sm" type="button" data-case-open="${c.id}">Open</button>
+    <button class="btn sm icon" type="button" data-case-del="${c.id}" title="Delete these checks" aria-label="Delete these checks">✕</button></span></div>`;
+}
+document.addEventListener("click", (e) => {  // a menu closes when you click anywhere else, or on one of its items
+  $$("details.menu[open]").forEach((m) => { if (!m.contains(e.target) || e.target.closest(".menu-pop button")) m.open = false; });
+});
 
 const queueStore = (() => {
   let opening;
@@ -1977,11 +2060,13 @@ async function addSheet(file) {
 }
 async function exportXlsx() {
   await loadHcc();
-  const items = pdfs.filter((x) => x.result);
+  const linked = new Set(pdfs.map((x) => x.caseId).filter(Boolean));
+  const items = [...pdfs.filter((x) => x.result),
+    ...finishedCases.filter((c) => !linked.has(c.id)).map((c) => ({ name: c.name || firstLine(c.note), text: c.note, result: c.result, review: c, state: "done" }))];
   if (!items.length) { toast("No results yet.", "err"); return; }
   let X;
   try { X = await loadXlsx(); } catch { toast("The Excel writer didn't load. Reload the page and try again.", "err"); return; }
-  const checks = (x) => x.review || (cur && !cur.saved && cur.pdfItem === x.id ? cur : null) || x.draft || {};
+  const checks = (x) => (x.caseId && finishedCases.find((c) => c.id === x.caseId)) || x.review || (cur && !cur.saved && cur.pdfItem === x.id ? cur : null) || x.draft || {};
   const cell = (v) => String(v ?? "").slice(0, 32000);  // Excel's limit for one cell
   const said = (x, c) => {
     const r = (checks(x).reviews || {})[c.code];
@@ -1990,7 +2075,7 @@ async function exportXlsx() {
   const only = new Set(items.map((x) => x.sheet || "")).size === 1 ? sheets[items[0].sheet] : null;  // all from one spreadsheet: keep its columns
   const plain = (list) => list.map((k) => k.code.replace(".", "")).join(", ");
   const results = [[...(only ? only.header : ["filename", "ocr_text"]), "icd_codes", "icd_code_count", "suggested_icd_codes", "Codes from the assessment and plan", "Suggested codes from the rest of the note",
-                    "Possible conditions (not codes)", "HCC Codes Identified (CMS-HCC V28)", "Checked by a tester", "Tester's changes", "Codes the tester added", "Tester's comment"]];
+                    "Possible conditions (not codes)", "HCC Codes Identified (CMS-HCC V28)", "Checked by a tester", "Tester's changes", "Codes not checked", "Codes the tester added", "Tester's comment"]];
   const perCode = [["Note", "Part", "Code", "Description", "Diagnosis", "From the note", "Please check", "Tester"]];
   const perPoss = [["Note", "Possible condition (not a code)", "From the note", "Why it's listed", "Tester"]];
   const perMeta = [["Note", "Kind", "What", "Value", "Details", "From the note"]];
@@ -2002,6 +2087,7 @@ async function exportXlsx() {
     results.push([...base, plain(visit), visit.length, plain(codes.filter((k) => k.part === "history")), list(false), list(true), (x.result.possible_conditions || []).map((q) => q.condition).join("\n"),
       (hccFound(codes, "v28", hccPatient(x.result)) || []).map((h) => `HCC ${h.hcc} ${h.label}: ${h.codes.map((k) => k.code).join(", ")}${h.counted ? "" : h.under ? ` (not counted: HCC ${h.under} is more severe)` : " (not counted without heart failure)"}`).join("\n"),
       x.state === "done" ? "Yes" : "No", codes.filter((k) => said(x, k) && said(x, k) !== "correct").map((k) => `${k.code}: ${said(x, k)}`).join("\n"),
+      x.state === "done" ? codes.filter((k) => !said(x, k)).map((k) => k.code).join(", ") : "",
       (c.missed || []).map((m) => `${m.code} ${m.title || ""}: ${m.reason || ""}`).join("\n"), c.comment || ""]);
     for (const k of codes) perCode.push([label, k.part === "history" ? "Suggested from the rest of the note" : "Assessment and plan", k.code, k.description,
       k.condition || "", cell((k.evidence || []).join(" / ")), k.needs_review ? (k.review_reasons || []).join(" / ") || "yes" : "", said(x, k)]);
@@ -2021,12 +2107,12 @@ async function exportXlsx() {
   }
   const book = X.utils.book_new();
   const add = (name, rows, widths) => { const ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map((w) => ({ wch: w })); X.utils.book_append_sheet(book, ws, name); };
-  add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 44, 12, 40, 34, 30]);
+  add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 44, 12, 40, 24, 34, 30]);
   add("Codes", perCode, [28, 24, 10, 44, 30, 50, 40, 36]);
   add("Possible conditions", perPoss, [28, 34, 50, 50, 22]);
   if (perMeta.length > 1) add("Medical details", perMeta, [28, 20, 28, 24, 50, 60]);
   X.writeFile(book, `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`);
-  toast("Results downloaded. Use de-identified notes only when you share the file.");
+  toast("Results downloaded. The file has the notes' text in it, so keep it safe.");
 }
 
 function dropItem(x) {
@@ -2060,7 +2146,11 @@ async function viewPdf(item) {
   }
 }
 
-$("#dropzone").onclick = (e) => { if (!e.target.closest("label, input, button")) $("#pdf-input").click(); };
+$("#paste-btn").onclick = () => {
+  const box = $("#paste-box"), open = box.hidden;
+  box.hidden = !open; $("#paste-btn").setAttribute("aria-expanded", String(open));
+  if (open) $("#note").focus();
+};
 $("#pdf-input").onchange = (e) => { addPdfs(e.target.files); e.target.value = ""; };
 $("#pdf-label").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#pdf-input").click(); } };
 $("#add-pasted").onclick = () => {
@@ -2068,7 +2158,7 @@ $("#add-pasted").onclick = () => {
   if (!text) { toast("Paste the note's text into the box first.", "err"); $("#note").focus(); return; }
   const n = pdfs.filter((x) => x.via === "pasted").length + 1;
   pdfs.push({ id: pdfNext++, name: `Pasted note ${n}`, state: "ready", msg: "", text, via: "pasted" });
-  $("#note").value = "";
+  $("#note").value = ""; $("#paste-box").hidden = true; $("#paste-btn").setAttribute("aria-expanded", "false");
   if (!codingReady()) openSettings();
   pump();
 };
@@ -2077,16 +2167,22 @@ $("#pdf-q").onclick = async (e) => {
   if (!b) return;
   const item = (name) => pdfs.find((x) => x.id === +b.getAttribute(name));
   if (b.hasAttribute("data-pdf-all")) readScans(pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x)));
+  else if (b.hasAttribute("data-case-open")) openCase(b.dataset.caseOpen);
+  else if (b.hasAttribute("data-case-del")) {
+    if (await confirmBox("Delete these checks?", "This note's checks are removed from your results. You can't undo this.", "Delete", true)) { await db.del(b.dataset.caseDel); refreshCount(); }
+  }
+  else if (b.hasAttribute("data-case-clear")) clearFinished();
+  else if (b.dataset.dl === "xlsx") exportXlsx();
+  else if (b.dataset.dl === "md") exportMd();
+  else if (b.dataset.dl === "json") exportJson();
+  else if (b.dataset.dl === "copy") copySummary();
   else if (b.hasAttribute("data-q-view")) { qView = b.dataset.qView; qShow = Q_PAGE; local.set("tb-qview", qView); drawPdfs(); }
   else if (b.hasAttribute("data-q-more")) { qShow += Q_PAGE; drawPdfs(); }
   else if (b.hasAttribute("data-q-access")) letIn(b.dataset.qAccess);
   else if (b.hasAttribute("data-q-first")) { const x = item("data-q-first"); x.first = Date.now(); pump(); toast(`${x.name.split("/").pop()} is next.`); }
   else if (b.hasAttribute("data-q-reopen")) { const x = item("data-q-reopen"); x.state = "queued"; x.msg = ""; pump(); }
   else if (b.hasAttribute("data-q-again")) {
-    const x = item("data-q-again"), saved = (await db.all()).find((k) => k.id === x.caseId);
-    if (!saved) { toast("This note's checks are under My finished notes.", "err"); return; }
-    stash(); cur = structuredClone(saved); pdfOpen = null; renderPdfs(); renderResult();
-    $("#result").scrollIntoView({ behavior: "smooth", block: "start" });
+    openCase(item("data-q-again").caseId);
   }
   else if (b.hasAttribute("data-q-problems")) {
     for (const x of pdfs) {
@@ -2124,7 +2220,7 @@ $("#pdf-q").onclick = async (e) => {
   else if (b.hasAttribute("data-pdf-remove")) { dropItem(item("data-pdf-remove")); pump(); }
   else if (b.hasAttribute("data-pdf-clear")) {
     const open = pdfs.filter((x) => x.state !== "done").length;
-    if (open && !(await confirmBox("Remove all your notes?", `${num(open)} of them ${open === 1 ? "isn't" : "aren't"} finished yet. Your finished notes stay in My finished notes. To carry on with a folder later, choose it again.`, "Remove all", true))) return;
+    if (open && !(await confirmBox("Remove all your documents?", `${num(open)} of them ${open === 1 ? "isn't" : "aren't"} finished yet. Your finished notes are kept, under Finished. To carry on with a folder later, choose it again.`, "Remove all", true))) return;
     for (const x of pdfs) { x.state = "removed"; x.abort?.abort(); }
     pdfs = [];
     if (cur && !cur.saved) { cur = null; local.del("tb-draft"); pdfOpen = null; renderResult(); }
@@ -2132,7 +2228,7 @@ $("#pdf-q").onclick = async (e) => {
   }
 };
 {
-  const card = $("#note").closest(".card");
+  const card = $("#add-card");
   card.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); card.classList.add("dropping"); } });
   card.addEventListener("dragleave", (e) => { if (!card.contains(e.relatedTarget)) card.classList.remove("dropping"); });
   card.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); addPdfs(e.dataTransfer.files); } card.classList.remove("dropping"); });
@@ -2233,9 +2329,9 @@ function hccCard(codes, patient) {
     const list = hccFound(codes, m, patient);
     return `<h3>${name} (${list.length})</h3>${list.length ? `<ul class="item-list">${list.map(row(m)).join("")}</ul>` : '<div class="sub">None.</div>'}`;
   }).join("");
-  return `<div class="card hcc-card">
-      <div class="card-head"><h2>HCC Codes Identified</h2>
-        <span class="sub">The CMS-HCC V28 categories (Medicare risk adjustment) that the codes in steps 2 and 3 map to. For information only: there's nothing to check here.
+  return `<div class="hcc-card">
+      <div class="card-head"><h3 style="margin:0">HCC Codes Identified</h3>
+        <span class="sub">The CMS-HCC V28 categories (Medicare risk adjustment) that the codes above map to.
           ${patient ? `Patient: ${[patient.age && (patient.age[0] === patient.age[1] ? `age ${patient.age[0]}` : `age ${patient.age[0]} or ${patient.age[1]}`), { 1: "male", 2: "female" }[patient.sex]].filter(Boolean).join(", ")} (from the ${patient.from === "request" ? "request" : "note"}), so CMS's age and sex rules apply.` : ""}</span>
         <span class="right"><span class="pill">CMS-HCC V28</span></span></div>
       ${body}
@@ -2275,23 +2371,25 @@ function metaCard(md, inpatient) {
   const keys = [...MD_PATIENT.map((k) => [k, (md.patient || {})[k]]),
     ["date_of_service", (md.encounter || {}).date_of_service],
     ...["admission_date", "discharge_date"].filter((k) => inpatient || mdHas((md.encounter || {})[k])).map((k) => [k, md.encounter[k]])];
-  const facts = `<h3>Patient</h3><dl class="md-facts">${keys.map(([k, f]) => `<dt>${esc(MD_FIELD[k] || k)}</dt><dd>${mdHas(f)
-    ? `${esc(k === "age" ? mdAge(f.value) : String(f.value))}${f.quote ? ` ${mdQuote(f.quote)}` : ""} ${mdFrom(f)}`
-    : '<span class="sub">not in the note</span>'}</dd>`).join("")}</dl>`;
+  // what the note gives, and one line for what it doesn't
+  const given = keys.filter(([, f]) => mdHas(f)), absent = keys.filter(([, f]) => !mdHas(f)).map(([k]) => MD_FIELD[k] || k);
+  const facts = `<h3>Patient</h3>${given.length ? `<dl class="md-facts">${given.map(([k, f]) => `<dt>${esc(MD_FIELD[k] || k)}</dt><dd>${esc(k === "age" ? mdAge(f.value) : String(f.value))}${f.quote ? ` ${mdQuote(f.quote)}` : ""} ${mdFrom(f)}</dd>`).join("")}</dl>` : ""}
+    ${absent.length ? `<p class="sub md-none">Not in the note: ${esc(absent.join(", "))}.</p>` : ""}`;
+  const none = MD_GROUPS.filter(([key]) => !(md[key] || []).length).map(([, title]) => title);
   const groups = MD_GROUPS.map(([key, title, cols]) => {
     const rows = md[key] || [];
-    if (!rows.length) return `<h3>${title} <span class="sub">none found</span></h3>`;
-    const used = cols.filter(([c], i) => i === 0 || rows.some((r) => r[c]));
+    if (!rows.length) return "";
+    const used = cols.filter(([c]) => rows.some((r) => r[c]));
     return `<details class="fold md-group" ${rows.length <= 12 ? "open" : ""}><summary>${title} (${rows.length})</summary>
       <div class="table-wrap"><table><thead><tr>${used.map(([, h]) => `<th>${h}</th>`).join("")}<th>From the note</th></tr></thead>
       <tbody>${rows.map((r) => `<tr>${used.map(([c, , f]) => `<td>${esc(f ? f(r[c]) : r[c] || "")}</td>`).join("")}<td>${mdQuote(r.quote)}</td></tr>`).join("")}</tbody></table></div></details>`;
   }).join("");
   const notes = [md.complete === false ? "Part of the note couldn't be read for details, so some may be missing." : "",
     md.left_out_unquoted ? `${md.left_out_unquoted} item${md.left_out_unquoted === 1 ? " was" : "s were"} left out because the words weren't found in the note.` : ""].filter(Boolean);
-  return `<div class="card md-card">
-      <div class="card-head"><h2>Medical details</h2>
-        <span class="sub">What the note says about the patient, the visit, vitals, labs, imaging, procedures, medications, allergies, immunizations, providers, history, devices and the plan, as written. Anything the note does not say word for word is left out. For information only: there's nothing to check here. Click the words to find them in the note.</span></div>
+  return `<div class="md-card">
+      <p class="sub" style="margin:0 0 8px">What the note says about the patient and the visit, word for word. Anything the note does not say word for word is left out.</p>
       ${facts}${groups}
+      ${none.length ? `<p class="sub md-none">Nothing found for: ${esc(none.join(", ").toLowerCase())}.</p>` : ""}
       ${notes.length ? `<p class="sub">${notes.join(" ")}</p>` : ""}
     </div>`;
 }
@@ -2394,15 +2492,15 @@ let cur = local.get("tb-draft", null);  // kept if the page reloads
 
 /** Counts for one checked note. Codes not marked count as correct. */
 function tally(c) {
-  const t = { suggested: 0, correct: 0, wrong: 0, missed: 0, flagged: 0, flaggedWrong: 0, sameCategory: 0, sug: 0, sugNo: 0, confirmed: 0, details: 0 };
+  const t = { suggested: 0, correct: 0, wrong: 0, missed: 0, flagged: 0, flaggedWrong: 0, sameCategory: 0, sug: 0, sugNo: 0, confirmed: 0, details: 0, unchecked: 0, sugUnchecked: 0 };
   for (const x of c.result.codes || []) {
-    const r = c.reviews[x.code];
-    const ok = !r || r.verdict === "correct" || r.verdict === "details";  // "details": right code, wrong diagnosis name / reason / quote
-    if (r && ok) t.confirmed++;
-    if (r?.verdict === "details") t.details++;
-    if (x.part === "history") { t.sug++; if (!ok) t.sugNo++; continue; }  // a suggestion from the rest of the note
-    t.suggested++;
-    if (x.needs_review) t.flagged++;
+    const r = c.reviews[x.code], sug = x.part === "history";
+    if (sug) t.sug++; else { t.suggested++; if (x.needs_review) t.flagged++; }
+    if (!r) { if (sug) t.sugUnchecked++; else t.unchecked++; continue; }  // not marked: not checked (never counted as right)
+    const ok = r.verdict === "correct" || r.verdict === "details";  // "details": right code, wrong diagnosis name / reason / quote
+    if (ok) t.confirmed++;
+    if (r.verdict === "details") t.details++;
+    if (sug) { if (!ok) t.sugNo++; continue; }  // a suggestion from the rest of the note
     if (!ok) {
       t.wrong++;
       if (x.needs_review) t.flaggedWrong++;
@@ -2410,14 +2508,15 @@ function tally(c) {
     } else t.correct++;
   }
   t.missed += c.missed.length;
-  t.exact = t.wrong === 0 && t.missed === 0 && t.sugNo === 0;
+  t.checked = t.unchecked === 0 && t.sugUnchecked === 0;
+  t.exact = t.checked && t.wrong === 0 && t.missed === 0 && t.sugNo === 0;
   return t;
 }
 function totals(list) {
-  const s = { notes: list.length, suggested: 0, correct: 0, wrong: 0, missed: 0, flagged: 0, flaggedWrong: 0, sameCategory: 0, sug: 0, sugNo: 0, confirmed: 0, exact: 0, ms: [] };
+  const s = { notes: list.length, suggested: 0, correct: 0, wrong: 0, missed: 0, flagged: 0, flaggedWrong: 0, sameCategory: 0, sug: 0, sugNo: 0, confirmed: 0, unchecked: 0, sugUnchecked: 0, exact: 0, ms: [] };
   for (const c of list) {
     const t = tally(c);
-    for (const k of ["suggested", "correct", "wrong", "missed", "flagged", "flaggedWrong", "sameCategory", "sug", "sugNo", "confirmed"]) s[k] += t[k];
+    for (const k of ["suggested", "correct", "wrong", "missed", "flagged", "flaggedWrong", "sameCategory", "sug", "sugNo", "confirmed", "unchecked", "sugUnchecked"]) s[k] += t[k];
     if (t.exact) s.exact++;
     if (c.ms) s.ms.push(c.ms);
   }
@@ -2426,6 +2525,7 @@ function totals(list) {
   s.f1 = s.precision != null && s.recall != null && s.precision + s.recall ? 2 * s.precision * s.recall / (s.precision + s.recall) : null;
   s.exactRate = ratio(s.exact, s.notes);
   s.flagCatch = ratio(s.flaggedWrong, s.wrong);
+  s.checkedRate = ratio(s.suggested + s.sug - s.unchecked - s.sugUnchecked, s.suggested + s.sug);
   const ms = [...s.ms].sort((a, b) => a - b);
   s.avgMs = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : null;
   s.medianMs = ms.length ? ms[Math.floor(ms.length / 2)] : null;
@@ -2446,7 +2546,7 @@ function codeCard(x, i) {
   const pills = [
     x.confidence ? `<span class="pill ${CONF[x.confidence] || ""}">${esc(CONF_TEXT[x.confidence] || x.confidence)}</span>` : "",
     x.needs_review ? `<span class="pill warn">Please check this one</span>` : "",
-    written.length ? `<span class="pill">Doctor wrote: ${esc(written.join(", "))}</span>` : `<span class="pill accent">Not written in the note, added by the coder</span>`,
+    written.length ? `<span class="pill">Doctor wrote: ${esc(written.join(", "))}</span>` : "",
     x.status && x.status !== "confirmed" ? `<span class="pill">${esc(STATUS_TEXT[x.status] || x.status)}</span>` : "",
   ].join("");
   const rows = [
@@ -2454,19 +2554,19 @@ function codeCard(x, i) {
     x.reason ? `<dt>Why this code</dt><dd>${esc(x.reason)}</dd>` : "",
     x.correction ? `<dt>Correction</dt><dd>${esc(x.correction)}</dd>` : "",
     (x.review_reasons || []).length ? `<dt>Please check</dt><dd>${x.review_reasons.map(esc).join("<br>")}</dd>` : "",
-    (x.evidence || []).length ? `<dt>From the note</dt><dd>${quotePieces(x).map((p) => `<button type="button" class="quote qp" title="Show this in the note" data-q="${esc(p.words)}">${p.where ? `<span class="qp-where">${esc(p.where)}</span>` : !p.f ? '<span class="qp-where off">Not word for word in the note</span>' : ""}<span class="qp-words">${esc(p.words)}</span></button>`).join("")}<span class="quote-hint">Click the words to find them in the note.</span></dd>` : "",
+    (x.evidence || []).length ? `<dt>From the note</dt><dd>${quotePieces(x).map((p) => `<button type="button" class="quote qp" title="Show this in the note" data-q="${esc(p.words)}">${p.where ? `<span class="qp-where">${esc(p.where)}</span>` : !p.f ? '<span class="qp-where off">Not word for word in the note</span>' : ""}<span class="qp-words">${esc(p.words)}</span></button>`).join("")}</dd>` : "",
     (x.sections || []).length && !quotePieces(x).some((p) => p.where) ? `<dt>Where in the note</dt><dd>${esc(x.sections.map(sectionName).join(", "))}</dd>` : "",
   ].join("");
-  return `<article class="cc ${v ? "v-" + v : ""}" data-code="${esc(x.code)}" data-part="${sug ? "history" : "visit"}" ${x.needs_review ? "data-review" : ""}>
+  return `<article class="cc ${v ? "v-" + v : ""}" tabindex="-1" data-code="${esc(x.code)}" data-part="${sug ? "history" : "visit"}" ${x.needs_review ? "data-review" : ""}>
     <div class="cc-head"><span class="seq">${i + 1}</span>
       <div class="cc-title"><div class="cc-code">${esc(x.code)}</div><div class="cc-desc">${esc(x.description)}</div><div class="cc-pills">${pills}</div></div></div>
     <dl class="cc-body">${rows}</dl>
     <div class="cc-actions">
       <span class="seg verdict" role="group" aria-label="Is ${esc(x.code)} right?">
-        <button type="button" data-v="correct" aria-pressed="${v === "correct"}">${sug ? "✓ Yes, code it" : "✓ Correct"}</button>
-        <button type="button" data-v="details" aria-pressed="${v === "details"}">✓ Right code, wrong details</button>
-        <button type="button" data-v="wrong" aria-pressed="${v === "wrong"}">${sug ? "✗ No, don't code it" : "✗ Wrong: remove this code"}</button>
-        <button type="button" data-v="replace" aria-pressed="${v === "replace"}">${sug ? "↺ Needs a different code" : "↺ Wrong: needs a different code"}</button>
+        <button type="button" data-v="correct" title="Key 1" aria-pressed="${v === "correct"}">${sug ? "✓ Yes, code it" : "✓ Correct"}</button>
+        <button type="button" data-v="details" title="Key 2" aria-pressed="${v === "details"}">✓ Right code, wrong details</button>
+        <button type="button" data-v="wrong" title="Key 3" aria-pressed="${v === "wrong"}">${sug ? "✗ No, don't code it" : "✗ Wrong: remove this code"}</button>
+        <button type="button" data-v="replace" title="Key 4" aria-pressed="${v === "replace"}">${sug ? "↺ Needs a different code" : "↺ Wrong: needs a different code"}</button>
       </span>
     </div>
     <div class="fix" ${v === "wrong" || v === "replace" || v === "details" ? "" : "hidden"}>
@@ -2489,7 +2589,7 @@ function possCard(x, i) {
       <div class="cc-title"><div class="cc-name">${esc(x.condition)}</div><div class="cc-desc none">Not a code: a question for the doctor</div></div></div>
     <dl class="cc-body">
       ${x.why ? `<dt>Why it's listed</dt><dd>${esc(x.why)}</dd>` : ""}
-      <dt>From the note</dt><dd>${(x.indicators || []).map((q) => `<button type="button" class="quote" title="Show this in the note">${esc(q)}</button>`).join("")}<span class="quote-hint">Click the words to find them in the note.</span></dd>
+      <dt>From the note</dt><dd>${(x.indicators || []).map((q) => `<button type="button" class="quote" title="Show this in the note">${esc(q)}</button>`).join("")}</dd>
     </dl>
     <div class="cc-actions">
       <span class="seg poss-verdict" role="group" aria-label="Is ${esc(x.condition)} worth asking the doctor about?">
@@ -2544,7 +2644,52 @@ function quotePieces(x) {
   }
   return out.sort((a, b) => a.rank - b.rank || b.names - a.names || (a.f?.start ?? 1e9) - (b.f?.start ?? 1e9));
 }
+/** The note's text as HTML: "=== Page N ===" as a page break, "## " lines as headings, the found words marked. */
+function noteHtml(text, found = []) {
+  let html = "", at = 0;
+  for (const f of found) { html += esc(text.slice(at, f.start)) + "<mark>" + esc(text.slice(f.start, f.end)).replace(/\n/g, "</mark>\n<mark>") + "</mark>"; at = f.end; }
+  html += esc(text.slice(at));
+  return html.split("\n").map((l) => {
+    const p = l.match(/^(?:<mark>)?=== Page (\d+) ===(?:<\/mark>)?\s*$/);
+    if (p) return `<span class="pg-break">Page ${p[1]}</span>`;
+    return l.replace(/^((?:<mark>)?)##\s+(.*)$/, '$1<b class="nv-h">$2</b>').replace(/\*\*/g, "");
+  }).join("\n").replace(/(<span class="pg-break">[^<]*<\/span>)\n/g, "$1").replace(/^<span class="pg-break">Page 1<\/span>/, "");
+}
+function noteView(which) {
+  const orig = which === "orig";
+  $("#note-view").hidden = orig; $("#orig-view").hidden = !orig;
+  $$(".np-view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.nv === which)));
+  if (orig) showOriginal(curItem());
+}
+let origFor = null, origUrls = [];
+/** The original document's pages, drawn as pictures beside the codes. */
+async function showOriginal(item) {
+  const box = $("#orig-view");
+  if (!item || (origFor === item.id && box.childElementCount)) return;
+  origUrls.forEach((u) => URL.revokeObjectURL(u)); origUrls = []; origFor = item.id;
+  box.innerHTML = '<p class="sub">Loading the original…</p>';
+  try {
+    const src = await pagesOf(item), n = Math.min(src.count, 30);
+    if (origFor !== item.id) { await src.done(); return; }
+    box.innerHTML = "";
+    for (let i = 1; i <= n && origFor === item.id; i++) {
+      const c = await src.draw(i), url = URL.createObjectURL(await new Promise((ok) => c.toBlob(ok, "image/png")));
+      origUrls.push(url);
+      box.insertAdjacentHTML("beforeend", `<img src="${url}" alt="Page ${i} of the original">`);
+    }
+    if (src.count > n) box.insertAdjacentHTML("beforeend", `<p class="sub">Showing the first ${n} of ${src.count} pages: use Open in a new tab for the rest.</p>`);
+    await src.done();
+  } catch (err) {
+    if (err?.access) { locked.add(err.access); renderPdfs(); }
+    box.innerHTML = `<p class="sub">${err?.access ? `To show the original, let the bench see the folder “${esc(err.access)}” again: the button is on the Documents screen.` : "The original couldn't be shown. The note's text is under Text."}</p>`;
+    if (!$("#orig-view").hidden && origFor === item.id) {  // show the text meanwhile; the reason stays under Original
+      $("#note-view").hidden = false; $("#orig-view").hidden = true;
+      $$(".np-view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.nv === "text")));
+    }
+  }
+}
 function showInNote(quote) {
+  if ($("#note-view").hidden) noteView("text");
   const view = $("#note-view"), text = cur.note;
   const found = [];
   for (const part of quote.split(QUOTE_SPLIT).map((x) => x.trim()).filter(Boolean)) {
@@ -2553,9 +2698,7 @@ function showInNote(quote) {
   }
   if (!found.length) { toast("These exact words aren't in the note. Please check this code with extra care.", "err"); return; }
   found.sort((a, b) => a.start - b.start);
-  let html = "", at = 0;
-  for (const f of found) { html += esc(text.slice(at, f.start)) + "<mark>" + esc(text.slice(f.start, f.end)) + "</mark>"; at = f.end; }
-  view.innerHTML = html + esc(text.slice(at));
+  view.innerHTML = noteHtml(text, found);
   const mark = $("mark", view);
   view.scrollTop += mark.getBoundingClientRect().top - view.getBoundingClientRect().top - 80;
   if (view.getBoundingClientRect().bottom < 0 || view.getBoundingClientRect().top > innerHeight) view.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2566,50 +2709,50 @@ function sectionName(id) {
 }
 function renderResult() {
   const box = $("#result");
-  if (!cur) { box.hidden = true; delete box.dataset.id; $("#actionbar").hidden = true; renderJourney(); return; }
+  if (!cur) { box.hidden = true; delete box.dataset.id; $("#actionbar").hidden = true; renderJourney(); renderReviewEmpty(); return; }
   const fresh = box.dataset.id !== cur.id;  // cards rise in once per note, not on every redraw
   box.dataset.id = cur.id;
   box.classList.toggle("enter", fresh);
   if (fresh) setTimeout(() => box.classList.remove("enter"), 1000);
   const res = cur.result, codes = res.codes || [], nc = res.not_coded || [], edges = res.edge_cases || [];
   const visit = codes.filter((x) => x.part !== "history"), extra = codes.filter((x) => x.part === "history"), poss = res.possible_conditions || [];
-  const item = pdfs.find((x) => x.id === cur.pdfItem), at = pdfs.indexOf(item);
+  const item = curItem(), orig = hasOriginal(item);
   const hospital = cur.options.setting === "inpatient", split = cur.options.scope === "both" && !hospital;
+  const hint = '<p class="section-hint">Click the words quoted from the note to find them in it. <span class="kbd-hint">Keys: 1 to 4 answer the outlined code · J and K move to the next or previous code · Enter finishes the note.</span></p>';
   box.hidden = false;
+  $("#review-empty").hidden = true;
   box.innerHTML = `<div class="review">
     <aside class="card note-pane">
-      <div class="np-head"><h2>${item ? `Note ${num(at + 1)} of ${num(pdfs.length)}` : "The doctor's note"}</h2>${hasOriginal(item) ? `<button class="btn sm" type="button" id="np-pdf">${item.kind === "pdf" ? "See the PDF" : "See the original"}</button>` : ""}</div>
-      ${item?.src === "folder" ? `<div class="sub" style="margin:-4px 0 8px;overflow-wrap:anywhere">${esc(item.root + "/" + item.name)}</div>` : ""}
-      <div class="note-view" id="note-view" tabindex="0" aria-label="The doctor's note"></div>
+      <div class="np-head">${orig ? `<span class="seg np-view" role="group" aria-label="Show"><button type="button" data-nv="orig" aria-pressed="false">Original</button><button type="button" data-nv="text" aria-pressed="true">Text</button></span>
+        <button class="btn sm" type="button" id="np-pdf">Open in a new tab</button>` : "<h2>The note</h2>"}</div>
+      <div class="note-view" id="note-view" tabindex="0" aria-label="The note's text"></div>
+      <div class="orig-view" id="orig-view" hidden></div>
     </aside>
     <div class="review-main">
     <div class="card" data-step="2">
-      <div class="card-head"><h2><span class="step">2</span>${split ? "Codes from the assessment and plan" : "Codes for this note"}</h2>
+      <div class="card-head"><h2>${split ? "Codes from the assessment and plan" : "Codes for this note"}</h2>
         <span class="sub">${cur.saved ? "This note is finished. If you change anything, press Save my changes."
-          : (split ? "What the doctor dealt with at this visit. " : "") + "Is each code right? If a code is right, you can leave it as it is."}</span>
+          : (split ? "What the doctor dealt with at this visit. " : "") + "Is each code right? Mark each one; a code you don't mark counts as not checked."}</span>
         <span class="right"><span class="pill">${esc(res.code_set || "ICD-10-CM")}</span></span></div>
+      ${visit.length ? hint : ""}
       <div class="codes">${visit.map(codeCard).join("") || `<div class="empty">${split ? "The tool found no codes in the assessment and plan." : "The tool didn't suggest any codes for this note."}</div>`}</div>
     </div>
 
-    <div class="card" data-step="3">
-      <div class="card-head"><h2><span class="step">3</span>Suggested codes from the rest of the note</h2>
+    ${extra.length ? `<div class="card" data-step="3">
+      <div class="card-head"><h2>Suggested codes from the rest of the note</h2>
         <span class="sub">From the history and the other parts of the note. These are suggestions, not final codes. Should each one be coded?</span></div>
-      <div class="codes">${extra.map(codeCard).join("") || `<div class="empty">${split ? "Nothing more to suggest from the rest of this note." : "This note's codes are all listed in step 2."}</div>`}</div>
-    </div>
+      <div class="codes">${extra.map((x, i) => codeCard(x, visit.length + i)).join("")}</div>
+    </div>` : split ? '<div class="card slim" data-step="3"><h2>Suggested codes from the rest of the note <span class="sub">None for this note.</span></h2></div>' : ""}
 
-    ${hccCard(codes, hccPatient(res))}
-
-    ${metaCard(res.metadata, res.setting === "inpatient")}
-
-    <div class="card" data-step="4">
-      <div class="card-head"><h2><span class="step">4</span>Possible conditions to ask the doctor about</h2>
+    ${poss.length ? `<div class="card" data-step="4">
+      <div class="card-head"><h2>Questions for the doctor</h2>
         <span class="sub">The note's facts point to these, but the doctor didn't write the diagnosis. Is each one worth asking the doctor about?</span></div>
-      <div class="poss-note"><b>These are not codes.</b><span>Nothing in this section is coded or billed. A condition here can only become a code if the doctor documents it.</span></div>
-      <div class="codes">${poss.map(possCard).join("") || '<div class="empty">The tool found nothing to ask about in this note.</div>'}</div>
-    </div>
+      <div class="poss-note"><b>These are not codes.</b><span>Nothing here is coded or billed. A condition here can only become a code if the doctor documents it.</span></div>
+      <div class="codes">${poss.map(possCard).join("")}</div>
+    </div>` : '<div class="card slim" data-step="4"><h2>Questions for the doctor <span class="sub">Nothing to ask about in this note.</span></h2></div>'}
 
     <div class="card" data-step="5">
-      <div class="card-head"><h2><span class="step">5</span>Is anything missing?</h2><span class="sub">Add a code here only if the note needs one that isn't listed above. If nothing is missing, skip this step.</span></div>
+      <div class="card-head"><h2>Is anything missing?</h2><span class="sub">Add a code only if the note needs one that isn't listed above. If nothing is missing, skip this.</span></div>
       <div class="add-missed">
         <div class="codebox"><input type="text" id="m-code" placeholder="Type the code, or words to search for it" aria-label="Missing code"><div class="code-check" id="m-check"></div></div>
         <input type="text" id="m-reason" placeholder="What in the note shows this code is needed?" aria-label="Reason">
@@ -2619,19 +2762,40 @@ function renderResult() {
       <label class="field" style="margin-top:18px">Any comment on this note? (optional)<input type="text" id="comment" aria-label="Comment on this note"></label>
     </div>
 
-    <details class="card fold more">
-      <summary>More details (you don't need these to finish)</summary>
-      <h3>Conditions the tool read but didn't code (${nc.length})</h3>
-      <div>${nc.map((n) => `<div class="nc"><div><b>${esc(n.condition)}</b>${n.evidence ? `<span class="quote">${esc(n.evidence)}</span>` : ""}</div><div class="why">${esc(n.why)}</div></div>`).join("") || '<div class="sub">None.</div>'}</div>
-      <p class="sub">If one of these should have a code, add it in step 5.</p>
-      <h3>Problems with codes the doctor wrote (${edges.length})</h3>
-      <div class="item-list">${edges.map((e) => `<li><span class="pill ${e.severity === "error" ? "bad" : e.severity === "warning" ? "warn" : ""}">${esc(e.severity || "note")}</span>
-        <span class="grow">${esc(e.message)}</span></li>`).join("") || '<div class="sub">No problems found.</div>'}</div>
-      <details class="fold"><summary>Technical details (for Triman)</summary><pre class="json">${esc(JSON.stringify(res, null, 2))}</pre></details>
-    </details>
+    <div class="card info-card">
+      <div class="card-head"><h2>For information</h2><span class="sub">Nothing to check here.</span></div>
+      <span class="seg info-tabs" role="group" aria-label="Show">
+        ${res.metadata ? '<button type="button" data-info="md">Medical details</button>' : ""}
+        <button type="button" data-info="hcc">HCC codes</button>
+        <button type="button" data-info="nc">Not coded (${nc.length + edges.length})</button>
+        <button type="button" data-info="tech">Technical</button>
+      </span>
+      ${res.metadata ? `<div data-info-panel="md">${metaCard(res.metadata, res.setting === "inpatient")}</div>` : ""}
+      <div data-info-panel="hcc">${hccCard(codes, hccPatient(res))}</div>
+      <div data-info-panel="nc">
+        <h3>Conditions the tool read but didn't code (${nc.length})</h3>
+        <div>${nc.map((n) => `<div class="nc"><div><b>${esc(n.condition)}</b>${n.evidence ? `<span class="quote">${esc(n.evidence)}</span>` : ""}</div><div class="why">${esc(n.why)}</div></div>`).join("") || '<div class="sub">None.</div>'}</div>
+        <p class="sub">If one of these should have a code, add it under Is anything missing?</p>
+        <h3>Problems with codes the doctor wrote (${edges.length})</h3>
+        <div class="item-list">${edges.map((e) => `<li><span class="pill ${e.severity === "error" ? "bad" : e.severity === "warning" ? "warn" : ""}">${esc(e.severity || "note")}</span>
+          <span class="grow">${esc(e.message)}</span></li>`).join("") || '<div class="sub">No problems found.</div>'}</div>
+      </div>
+      <div data-info-panel="tech"><p class="sub">The coder's full answer, for Triman.</p><pre class="json">${esc(JSON.stringify(res, null, 2))}</pre></div>
+    </div>
     </div></div>`;
-  $("#note-view").textContent = cur.note;
+  const pickInfo = (k) => {
+    if (!$(`[data-info-panel="${k}"]`, box)) k = $("[data-info-panel]", box).dataset.infoPanel;
+    infoTab = k;
+    $$("[data-info-panel]", box).forEach((p) => { p.hidden = p.dataset.infoPanel !== k; });
+    $$("[data-info]", box).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.info === k)));
+  };
+  pickInfo(infoTab);
+  $$("[data-info]", box).forEach((b) => (b.onclick = () => pickInfo(b.dataset.info)));
+  $$("[data-nv]", box).forEach((b) => (b.onclick = () => noteView(b.dataset.nv)));
+  $("#note-view").innerHTML = noteHtml(cur.note);
   if ($("#np-pdf")) $("#np-pdf").onclick = () => viewPdf(item);
+  if (orig && item.via !== "pdf-text") noteView(origFor === item.id || item.kind !== "text" ? "orig" : "text");  // a scan: its picture first
+  setActive(Math.min(activeCode, $$(".cc[data-code]", box).length - 1), false);
   // per-code review
   $$(".cc[data-code]", box).forEach((card) => {
     const code = card.dataset.code;
@@ -2677,6 +2841,8 @@ function renderResult() {
       return;
     }
     const vb = e.target.closest(".verdict button");
+    const card0 = e.target.closest(".cc[data-code]");
+    if (card0) setActive($$("#result .cc[data-code]").indexOf(card0), false);
     if (!vb) return;
     const card = vb.closest(".cc"), code = card.dataset.code, v = vb.dataset.v;
     const prev = cur.reviews[code] || {};
@@ -2689,6 +2855,7 @@ function renderResult() {
     $(".codebox", card).hidden = now !== "replace";
     $(".fix-reason", card).placeholder = now === "details" ? DETAILS_ASK : REASON_ASK;
     if (now === "wrong" || now === "replace" || now === "details") ($(now === "replace" ? ".fix-code" : ".fix-reason", card)).focus();
+    else if (now === "correct" && e.detail === 0 && e.isTrusted === false) setActive(activeCode + 1);  // by key: on to the next code
     changed();
   };
   // missing codes
@@ -2711,6 +2878,37 @@ function renderResult() {
   changed(false);
   renderJourney();
 }
+let activeCode = 0, infoTab = "md";
+function setActive(i, scroll = true) {
+  const cards = $$("#result .cc[data-code]");
+  if (!cards.length) return;
+  activeCode = Math.max(0, Math.min(cards.length - 1, i));
+  cards.forEach((c, k) => c.classList.toggle("active", k === activeCode));
+  if (scroll) cards[activeCode].scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+document.addEventListener("keydown", (e) => {
+  if ($("#tab-review").hidden || !cur || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable], summary") || $("dialog[open]")) return;
+  const k = e.key.toLowerCase();
+  if (k === "j") { setActive(activeCode + 1); e.preventDefault(); }
+  else if (k === "k") { setActive(activeCode - 1); e.preventDefault(); }
+  else if (/^[1-4]$/.test(k)) {
+    const card = $$("#result .cc[data-code]")[activeCode];
+    const b = card && $$(".verdict button", card)[+k - 1];
+    if (b) { e.preventDefault(); b.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); }
+  }
+  else if (e.key === "Enter" && !e.target.closest("button, a")) { e.preventDefault(); $("#add-case").click(); }
+});
+$("#mark-rest").onclick = () => {
+  if (!cur) return;
+  let n = 0;
+  for (const x of cur.result.codes || []) if (!cur.reviews[x.code]) { cur.reviews[x.code] = { verdict: "correct" }; n++; }
+  if (!n) return;
+  const y = scrollY; renderResult(); scrollTo({ top: y });
+  changed();
+  toast(`${n} code${n === 1 ? "" : "s"} marked correct. Click a code's answer again to undo it.`);
+};
+
 function renderMissed() {
   $("#missed").innerHTML = cur.missed.map((m, i) => `<li><b class="mono">${esc(m.code)}</b><span class="grow"><b>${esc(m.title)}</b><br>
     <span class="sub">${esc(m.reason)}</span></span><button class="btn sm" type="button" data-unmiss="${i}" aria-label="Remove ${esc(m.code)}">Remove</button></li>`).join("");
@@ -2723,10 +2921,11 @@ function renderMissed() {
 function changed(store = true) {
   if (!cur) return;
   if (store) local.set("tb-draft", cur);
-  const t = tally(cur), marked = Object.keys(cur.reviews).length, all = (cur.result.codes || []).length;
-  $("#tally").innerHTML = `<b>Step 6.</b> ${all} code${all === 1 ? "" : "s"}: ${marked} marked, <span style="color:var(--critical)">${t.wrong + t.sugNo} changed</span>, <span style="color:var(--warning)">${cur.missed.length} added</span>`;
-  $("#add-case").textContent = cur.saved ? "Save my changes" : pdfs.some((x) => x.state === "coded" && x.id !== cur.pdfItem) ? "Finish and go to the next note" : "Finish this note";
-  $("#actionbar").hidden = $("#tab-test").hidden;
+  const t = tally(cur), all = (cur.result.codes || []).length, unchecked = t.unchecked + t.sugUnchecked, marked = all - unchecked;
+  $("#tally").innerHTML = `<b>${marked} of ${all}</b> code${all === 1 ? "" : "s"} checked${t.wrong + t.sugNo ? ` · <span style="color:var(--critical)">${t.wrong + t.sugNo} changed</span>` : ""}${cur.missed.length ? ` · <span style="color:var(--warning)">${cur.missed.length} added</span>` : ""}${unchecked && Object.keys(cur.reviews).length ? ` · ${unchecked} not checked` : ""}`;
+  $("#add-case").textContent = cur.saved ? "Save my changes" : nextReady(curItem()) ? "Finish and go to the next note" : "Finish this note";
+  $("#mark-rest").hidden = !unchecked;
+  $("#actionbar").hidden = $("#tab-review").hidden;
   $("#review-fill").style.width = (all ? Math.min(100, marked / all * 100) : 100) + "%";
   $("#add-case").classList.toggle("ready", !cur.saved && all > 0 && marked >= all);
 }
@@ -2736,7 +2935,7 @@ $("#discard").onclick = async () => {
       && !(await confirmBox("Throw away your checks?", "Your checks on this note will be lost. The note stays in the box.", "Throw away", true))) return;
   const item = pdfs.find((x) => x.id === cur.pdfItem);
   if (item) delete item.draft;
-  cur = null; pdfOpen = null; local.del("tb-draft"); renderResult(); renderPdfs();
+  cur = null; pdfOpen = null; local.del("tb-draft"); renderResult(); renderPdfs(); showTab("docs");
 };
 $("#add-case").onclick = async () => {
   if (!cur) return;
@@ -2748,7 +2947,7 @@ $("#add-case").onclick = async () => {
   }
   const wasSaved = cur.saved;
   cur.saved = true; cur.updated = Date.now(); cur.tester = settings.name;
-  const finished = pdfs.find((x) => x.id === cur.pdfItem);
+  const finished = curItem();
   if (finished) {  // the checks stay with the note, for the Excel results
     finished.state = "done"; finished.caseId = cur.id; delete finished.draft;
     finished.review = { reviews: cur.reviews, missed: cur.missed, possReviews: cur.possReviews || {}, comment: cur.comment || "" };
@@ -2757,63 +2956,51 @@ $("#add-case").onclick = async () => {
   await db.put(structuredClone(cur));
   cur = null; pdfOpen = null; local.del("tb-draft");
   refreshCount();
-  if (wasSaved) { toast("Your changes are saved."); renderResult(); renderPdfs(); showTab("list"); return; }
-  const next = pdfs.find((x) => x.state === "coded");
+  if (wasSaved) { toast("Your changes are saved."); renderResult(); renderPdfs(); showTab("docs"); return; }
+  const next = nextReady(finished);
   if (next) { toast("Finished. Here's the next note."); openItem(next); return; }
-  renderResult(); renderPdfs();
+  renderResult(); renderPdfs(); showTab("docs");
   window.scrollTo({ top: 0, behavior: "smooth" });
   const left = pdfs.filter((x) => !["done", "error"].includes(x.state)).length;
-  toast(left ? "Finished. The next note is still getting its codes." : "All done! Download your report under My finished notes.");
+  toast(left ? "Finished. The next note is still being read or coded." : "All done! Download your results with Download ▾.");
 };
 
 // ---------------------------------------------------------------- the test list
 
-async function refreshCount() { $("#list-count").textContent = (await db.all()).length; }
+/** The finished notes (kept in this browser), their scores, and the counts that show them. */
+async function refreshCount() {
+  finishedCases = (await db.all()).sort((a, b) => a.created - b.created);
+  renderScores(); renderPdfs();
+}
 function metricTiles(s) {
+  const checked = s.suggested + s.sug - s.unchecked - s.sugUnchecked, all = s.suggested + s.sug;
   return `
-    <div class="tile"><div class="l">Overall score</div><div class="v">${pct(s.f1)}</div><div class="n">accuracy and completeness together</div></div>
     <div class="tile"><div class="l">Accuracy</div><div class="v">${pct(s.precision)}</div><div class="n">${s.correct} correct · ${s.wrong} wrong</div></div>
     <div class="tile"><div class="l">Completeness</div><div class="v">${pct(s.recall)}</div><div class="n">${s.missed} missed</div></div>
-    <div class="tile"><div class="l">Notes fully right</div><div class="v">${pct(s.exactRate)}</div><div class="n">${s.exact} of ${s.notes} note${s.notes === 1 ? "" : "s"}</div></div>`;
+    <div class="tile"><div class="l">Overall score</div><div class="v">${pct(s.f1)}</div><div class="n">accuracy and completeness together</div></div>
+    <div class="tile"><div class="l">Notes fully right</div><div class="v">${pct(s.exactRate)}</div><div class="n">${s.exact} of ${s.notes} note${s.notes === 1 ? "" : "s"}</div></div>
+    <div class="tile"><div class="l">Codes checked</div><div class="v">${pct(s.checkedRate)}</div><div class="n">${checked} of ${all}${all - checked ? ` · ${all - checked} not checked` : ""}</div></div>`;
 }
 function metricLine(s) {
-  return `${s.notes} note${s.notes === 1 ? "" : "s"} finished. ${s.suggested} codes suggested. The coder had asked you to check ${pct(s.flagCatch)} of the codes that turned out wrong. Typical time per note: ${fmtSec(s.medianMs)}.`
-    + (s.sug ? ` You agreed with ${s.sug - s.sugNo} of the ${s.sug} suggested codes from the rest of the notes.` : "");
+  return [`${s.notes} note${s.notes === 1 ? "" : "s"} finished.`,
+    s.wrong ? `The coder had flagged ${s.flaggedWrong} of the ${s.wrong} codes that turned out wrong.` : "",
+    s.sug - s.sugUnchecked ? `You agreed with ${s.sug - s.sugUnchecked - s.sugNo} of the ${s.sug - s.sugUnchecked} suggested codes you checked.` : "",
+    s.medianMs != null ? `Typical time to get a note's codes: ${fmtSec(s.medianMs)}.` : ""].filter(Boolean).join(" ");
 }
-const firstLine = (t) => (t.split("\n").map((l) => l.trim()).find((l) => l && !/^<[^>]+>$/.test(l)) || "").replace(/<[^>]+>/g, "").replace(/^[#>*\-\s]+/, "").slice(0, 90);
-async function renderList() {
-  const list = (await db.all()).sort((a, b) => a.created - b.created);
-  $("#list-count").textContent = list.length;
-  const s = totals(list);
+const firstLine = (t) => (String(t || "").split("\n").map((l) => l.trim()).find((l) => l && !/^<[^>]+>$/.test(l) && !/^=== Page \d+ ===$/.test(l)) || "")
+  .replace(/<[^>]+>/g, "").replace(/^[#>*\-\s]+/, "").slice(0, 90);
+function renderScores() {
+  const s = totals(finishedCases);
+  $("#scores").hidden = !finishedCases.length;
   $("#metrics").innerHTML = metricTiles(s);
-  $("#metric-line").textContent = list.length ? metricLine(s) : "";
-  $("#cases").innerHTML = list.length ? `<thead><tr><th>#</th><th>Note</th><th class="num">Codes</th><th class="num">Wrong</th><th class="num">Missed</th><th>Result</th><th>Finished</th><th></th></tr></thead>
-    <tbody>${list.map((c, i) => { const t = tally(c); return `<tr class="click" data-open="${c.id}"><td>${i + 1}</td><td>${esc(firstLine(c.note))}</td>
-      <td class="num">${t.suggested}</td><td class="num">${t.wrong || ""}</td><td class="num">${t.missed || ""}</td>
-      <td>${t.exact ? '<span class="pill good">All correct</span>' : '<span class="pill bad">Corrected</span>'}</td><td class="muted">${fmtDate(c.updated || c.created)}</td>
-      <td><button class="btn sm" type="button" data-del="${c.id}">Remove</button></td></tr>`; }).join("")}</tbody>`
-    : '<tbody><tr><td class="empty">Nothing here yet. Check a note on the <b>Check a note</b> tab, then press <b>Finish this note</b>.</td></tr></tbody>';
+  $("#metric-line").textContent = finishedCases.length ? metricLine(s) : "";
 }
-$("#cases").onclick = async (e) => {
-  const del = e.target.closest("[data-del]");
-  if (del) {
-    e.stopPropagation();
-    if (await confirmBox("Remove this note from your list?", "Its checks are removed from the report.", "Remove", true)) { await db.del(del.dataset.del); renderList(); }
-    return;
-  }
-  const row = e.target.closest("[data-open]");
-  if (!row) return;
-  const c = (await db.all()).find((x) => x.id === row.dataset.open);
-  if (!c) return;
-  stash();
-  cur = structuredClone(c); pdfOpen = null; renderPdfs();
-  showTab("test"); renderResult();
-  $("#result").scrollIntoView({ behavior: "smooth", block: "start" });
-};
-$("#clear-list").onclick = async () => {
-  if (!(await confirmBox("Delete all your finished notes?", "Download your report first. You can't undo this.", "Delete them all", true))) return;
-  await db.clear(); renderList();
-};
+async function clearFinished() {
+  if (!(await confirmBox("Delete all your finished notes?", "Download your results first. Your checks are deleted from this browser, and you can't undo this.", "Delete them all", true))) return;
+  await db.clear();
+  pdfs.forEach((x) => { if (x.state === "done") delete x.caseId; });
+  refreshCount();
+}
 
 // ---------------------------------------------------------------- the report
 
@@ -2825,7 +3012,8 @@ function reportData(list) {
                precision: s.precision, recall: s.recall, f1: s.f1, notes_fully_right: s.exact, notes_fully_right_rate: s.exactRate,
                wrong_codes_flagged_for_review: s.flaggedWrong, review_flag_catch_rate: s.flagCatch, codes_flagged_for_review: s.flagged,
                replacements_in_same_category: s.sameCategory,
-               suggested_from_rest_of_note: s.sug, suggestions_tester_disagreed: s.sugNo, codes_marked_correct_by_hand: s.confirmed, median_seconds: s.medianMs && s.medianMs / 1000, average_seconds: s.avgMs && s.avgMs / 1000 },
+               suggested_from_rest_of_note: s.sug, suggestions_tester_disagreed: s.sugNo, codes_marked_correct_by_hand: s.confirmed,
+               codes_not_checked: s.unchecked, suggestions_not_checked: s.sugUnchecked, median_seconds: s.medianMs && s.medianMs / 1000, average_seconds: s.avgMs && s.avgMs / 1000 },
     cases: list.map((c, i) => ({
       case: i + 1, id: c.id, checked: new Date(c.updated || c.created).toISOString(), model: c.model, coded_on: c.server || "our coding server", options: c.options, seconds: c.ms / 1000,
       source: c.source === "pdf-ocr" && c.ocrModel ? `scanned PDF, read by ${c.ocrModel}` : SOURCE_LABEL[c.source] || SOURCE_LABEL.pasted, note: c.note, comment: c.comment || "",
@@ -2833,7 +3021,7 @@ function reportData(list) {
         part: x.part === "history" ? "suggested from the rest of the note" : x.part === "visit" ? "assessment and plan" : null, marked: !!c.reviews[x.code],
         code: x.code, description: x.description, condition: x.condition, reason: x.reason, confidence: x.confidence,
         needs_review: !!x.needs_review, review_reasons: x.review_reasons || [], written: x.written || [], evidence: x.evidence || [],
-        verdict: c.reviews[x.code]?.verdict || "correct", replace_with: c.reviews[x.code]?.with || null, tester_reason: c.reviews[x.code]?.reason || null })),
+        verdict: c.reviews[x.code]?.verdict || "not checked", replace_with: c.reviews[x.code]?.with || null, tester_reason: c.reviews[x.code]?.reason || null })),
       hcc_identified: Object.fromEntries(HCC_MODELS.map(([m]) => [m, (hccFound(c.result.codes || [], m, hccPatient(c.result)) || []).map((h) => ({ hcc: h.hcc, label: h.label, codes: h.codes.map((k) => k.code), counted: h.counted, counted_under: h.under, by_age_sex: h.ageSex,
         needs: h.needs, provisional: h.codes.filter((k) => hccFrom(k.code)).map((k) => k.code) }))])),
       missed: c.missed, possible_conditions: (c.result.possible_conditions || []).map((x, i) => ({ ...x, tester: c.possReviews?.[i] || null })),
@@ -2849,18 +3037,18 @@ function reportMarkdown(list) {
     `- **Tester:** ${settings.name || "(not set)"}`, `- **Exported:** ${fmtDate(Date.now())}`, `- **Notes checked:** ${s.notes}`,
     `- **Test bench:** version ${APP.version}, build ${APP.build}`, "");
   out.push(`## Results`, "", `| Measure | Result | In plain words |`, `|---|---|---|`,
-    `| Accuracy (precision) | ${pct(s.precision)} | ${s.correct} of ${s.correct + s.wrong} suggested codes were right |`,
+    `| Accuracy (precision) | ${pct(s.precision)} | ${s.correct} of the ${s.correct + s.wrong} codes checked were right |`,
     `| Completeness (recall) | ${pct(s.recall)} | the coder found ${s.correct} of the ${s.correct + s.missed} codes the notes needed |`,
     `| Overall score (F1) | ${pct(s.f1)} | accuracy and completeness combined |`,
     `| Notes fully right | ${pct(s.exactRate)} | ${s.exact} of ${s.notes} notes needed no change |`,
     `| Wrong codes flagged for review | ${pct(s.flagCatch)} | ${s.flaggedWrong} of ${s.wrong} wrong codes had a review flag |`,
     `| Suggested codes agreed | ${s.sug ? `${s.sug - s.sugNo} of ${s.sug}` : "–"} | codes suggested from the rest of the note, counted apart from accuracy |`,
-    `| Marked correct by hand | ${s.confirmed} of ${s.suggested + s.sug} | the rest were left unmarked, which counts as correct |`,
+    `| Codes checked | ${s.suggested + s.sug - s.unchecked - s.sugUnchecked} of ${s.suggested + s.sug} | codes left unmarked count as not checked, and are left out of accuracy |`,
     `| Replacements in the same category | ${s.sameCategory} | wrong code and right code share the first 3 characters (near misses) |`,
     `| Time per note | ${fmtSec(s.medianMs)} median | average ${fmtSec(s.avgMs)} |`, "");
   const wrong = [], missed = [], details = [];
   d.cases.forEach((c) => {
-    c.coder_codes.filter((x) => x.verdict !== "correct" && x.verdict !== "details").forEach((x) => wrong.push({ ...x, case: c.case }));
+    c.coder_codes.filter((x) => !["correct", "details", "not checked"].includes(x.verdict)).forEach((x) => wrong.push({ ...x, case: c.case }));
     c.coder_codes.filter((x) => x.verdict === "details").forEach((x) => details.push({ ...x, case: c.case }));
     c.missed.forEach((m) => missed.push({ ...m, case: c.case }));
   });
@@ -2894,11 +3082,11 @@ function reportMarkdown(list) {
   out.push("", `## Notes`, "");
   d.cases.forEach((c) => {
     const t = tally(list[c.case - 1]);
-    out.push(`### Note ${c.case}: ${t.exact ? "all right" : `${t.wrong} wrong, ${t.missed} missed`}`, "",
+    out.push(`### Note ${c.case}${list[c.case - 1].name ? ` (${mdCell(list[c.case - 1].name)})` : ""}: ${t.exact ? "all right" : `${t.wrong} wrong, ${t.missed} missed${t.unchecked + t.sugUnchecked ? `, ${t.unchecked + t.sugUnchecked} not checked` : ""}`}`, "",
       `Checked ${fmtDate(c.checked)} · ${c.options.setting === "inpatient" ? "hospital stay" : "office visit"} · ${c.options.scope === "both" ? "visit codes plus suggestions" : c.options.scope === "all" ? "everything documented" : "this visit"} · ${fmtSec(c.seconds * 1000)}`, "");
     if (c.comment) out.push(`**Tester's comment:** ${c.comment}`, "");
     out.push(`| # | Code | Description | Tester |`, `|---|---|---|---|`);
-    c.coder_codes.forEach((x, i) => out.push(`| ${i + 1}${x.part?.startsWith("suggested") ? " (suggestion)" : ""} | ${x.code} | ${mdCell(x.description)} | ${x.verdict === "correct" ? "✓ correct" : x.verdict === "details" ? "✓ right code, wrong details: " + mdCell(x.tester_reason) : x.verdict === "wrong" ? "✗ wrong: " + mdCell(x.tester_reason) : "↺ should be " + x.replace_with + ": " + mdCell(x.tester_reason)} |`));
+    c.coder_codes.forEach((x, i) => out.push(`| ${i + 1}${x.part?.startsWith("suggested") ? " (suggestion)" : ""} | ${x.code} | ${mdCell(x.description)} | ${x.verdict === "not checked" ? "– not checked" : x.verdict === "correct" ? "✓ correct" : x.verdict === "details" ? "✓ right code, wrong details: " + mdCell(x.tester_reason) : x.verdict === "wrong" ? "✗ wrong: " + mdCell(x.tester_reason) : "↺ should be " + x.replace_with + ": " + mdCell(x.tester_reason)} |`));
     c.missed.forEach((m) => out.push(`| + | ${m.code} | ${mdCell(m.title)} | missed: ${mdCell(m.reason)} |`));
     out.push("", `Note read from: ${c.source}.`);
     out.push("", "<details><summary>Note text</summary>", "", "```", c.note.replace(/```/g, "ˋˋˋ"), "```", "</details>", "");
@@ -2913,25 +3101,25 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 const fileStem = () => `icd10-coder-test-${(settings.name || "report").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${new Date().toISOString().slice(0, 10)}`;
-$("#export-md").onclick = async () => {
+async function exportMd() {
   const list = (await db.all()).sort((a, b) => a.created - b.created);
   if (!list.length) { toast("You have no finished notes yet.", "err"); return; }
   await loadCodes().catch(() => {});
   download(fileStem() + ".md", reportMarkdown(list), "text/markdown");
   toast("Report downloaded. Attach it to an email to Triman.");
-};
-$("#export-json").onclick = async () => {
+}
+async function exportJson() {
   const list = (await db.all()).sort((a, b) => a.created - b.created);
   if (!list.length) { toast("You have no finished notes yet.", "err"); return; }
   download(fileStem() + ".json", JSON.stringify(reportData(list), null, 1), "application/json");
-};
-$("#copy-summary").onclick = async () => {
+}
+async function copySummary() {
   const s = totals(await db.all());
   const text = `ICD-10 coder test: ${s.notes} notes checked by ${settings.name || "me"}.\n`
     + `Accuracy ${pct(s.precision)} (${s.correct} right, ${s.wrong} wrong), completeness ${pct(s.recall)} (${s.missed} missed), `
-    + `overall score ${pct(s.f1)}, notes fully right ${pct(s.exactRate)}. The full report is attached.`;
+    + `overall score ${pct(s.f1)}, notes fully right ${pct(s.exactRate)}, codes checked ${pct(s.checkedRate)}. The full report is attached.`;
   try { await navigator.clipboard.writeText(text); toast("Summary copied: paste it into your email."); } catch { toast("Couldn't copy. Select the numbers and copy them by hand.", "err"); }
-};
+}
 
 // ---------------------------------------------------------------- start
 
@@ -2962,7 +3150,8 @@ Promise.all([queueStore.items().catch(() => []), queueStore.get("queue").catch((
   if (scanReady() && pdfs.some((x) => x.src === "folder")) sizeOcr();
   pump();
 });
-showTab(location.hash.slice(1) === "list" ? "list" : "test");
+$("#s-coder-ours").hidden = !LOCAL;  // the address of this PC's gateway: only on that PC
+showTab(location.hash.slice(1) === "review" ? "review" : location.hash.slice(1) === "list" ? "list" : "docs");
 document.querySelectorAll("[data-od-version]").forEach((e) => { e.textContent = APP.version; });
 document.querySelectorAll("[data-od-build]").forEach((e) => { e.textContent = APP.build; });
 </script>

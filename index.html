@@ -816,7 +816,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.12.0", build: "69be40f15c23" };
+const APP = { version: "1.13.0", build: "46d8090ba3fc" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1070,7 +1070,7 @@ $("#settings-dlg").addEventListener("close", () => {
     ocrUrl: normUrl($("#s-ocr-url").value), ocrKey: $("#s-ocr-key").value.trim(), ocrModel: $("#s-ocr-model").value };
   local.set("tb-settings", settings);
   if (offline) { setOffline(""); }  // a new server: try it rather than wait on the old one
-  ocrHold = ""; ocrWait = ""; ocrUntil = 0; coderUntil = 0;
+  ocrHold = ""; ocrWait = ""; ocrUntil = 0; coderUntil = 0; noBoth = false;
   if (scanReady()) sizeOcr();
   renderConn(); renderPdfs(); pump();
   toast("Settings saved.");
@@ -1526,7 +1526,10 @@ function pump() {
     item.state = "reading"; item.msg = ""; reads++;
     localRead(item).finally(() => { reads--; pump(); });
   }
-  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil) {
+  // the OCR and the coder share one machine: no new scan is started while plenty of read notes wait for their codes,
+  // so the two stay in step and finished notes arrive steadily
+  const backlog = pdfs.filter((x) => x.state === "ready").length;
+  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil && backlog < AT_ONCE * 2) {
     const item = next("scan", (x) => x.auto && !x.failed && free(x));
     if (!item) break;
     item.state = "ocr"; item.msg = ""; ocrs++;
@@ -1584,11 +1587,12 @@ function timeLeft() {
   return s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(s < 36000 ? 1 : 0)} hours left`;
 }
 
+let noBoth = false;  // the coder doesn't know scope "both" (1.0.11 or older): each note is asked for twice
 async function askCoder(note, scope, setting, signal) {
   const r = await fetch(coderApi() + "/chat/completions", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + coderKey() },
-    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope === "all", metadata: scope === "all" }),
+    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope !== "auto", metadata: scope !== "auto" }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -1601,7 +1605,7 @@ async function askCoder(note, scope, setting, signal) {
       const wait = Math.min(600, Math.max(5, +r.headers.get("Retry-After") || 30));
       throw Object.assign(new Error(`The server is busy; trying again in about ${wait} seconds. ${msg}`), { busy: wait });
     }
-    throw new Error(`The server answered ${r.status}. ${msg}`);
+    throw Object.assign(new Error(`The server answered ${r.status}. ${msg}`), { status: r.status });
   }
   return { result: JSON.parse(body.choices[0].message.content), model: body.model || MODEL };
 }
@@ -1618,12 +1622,18 @@ async function codeItem(item) {
   const limit = setTimeout(() => abort.abort("timeout"), 15 * 60 * 1000);
   const setting = settings.setting || "outpatient";
   try {
-    // a hospital stay is always coded from the whole note, so it has one part
-    const asks = setting === "inpatient" ? [askCoder(item.text, "all", setting, abort.signal)]
-      : [askCoder(item.text, "auto", setting, abort.signal), askCoder(item.text, "all", setting, abort.signal)];
-    const [visit, all] = await Promise.all(asks);
+    // a hospital stay is always coded from the whole note, so it has one part. An office visit is asked for once
+    // (scope "both", coder 1.0.12+: the note is read once, then coded for the visit and for the whole note); an older
+    // coder is asked twice, as before
+    let visit = null, all = null;
+    if (setting === "inpatient") visit = await askCoder(item.text, "all", setting, abort.signal);
+    else if (!noBoth) {
+      try { visit = await askCoder(item.text, "both", setting, abort.signal); }
+      catch (err) { if (err?.off || err?.busy || !(err?.status === 400 || /scope/i.test(err?.message || ""))) throw err; noBoth = true; }
+    }
+    if (!visit) [visit, all] = await Promise.all([askCoder(item.text, "auto", setting, abort.signal), askCoder(item.text, "all", setting, abort.signal)]);
     if (item.state !== "coding") return;
-    item.result = mergeResults(visit.result, (all || visit).result);
+    item.result = visit.result.scope === "both" ? visit.result : mergeResults(visit.result, (all || visit).result);
     item.model = visit.model; item.server = serverName(); item.setting = setting; item.ms = Math.round(performance.now() - t0);
     item.state = "coded";
   } catch (err) {
@@ -2058,61 +2068,211 @@ async function addSheet(file) {
       : `${file.name} couldn't be read as a spreadsheet.`, "err");
   }
 }
+// A styled Excel file, written by the bench itself (the free SheetJS can read Excel files but can't style them):
+// each sheet a table with a header row that stays in view, filters, set column widths, shading and colored decisions.
+const XL = (() => {
+  const T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zip(files) {  // stored, not compressed: a few megabytes at most
+    const enc = new TextEncoder(), out = [], dir = [];
+    let at = 0;
+    for (const f of files) {
+      const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+      const h = new DataView(new ArrayBuffer(30)), c = new DataView(new ArrayBuffer(46));
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [12, 0x21, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2]]
+        .forEach(([o, v, n]) => (n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [14, 0x21, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [42, at, 4]]
+        .forEach(([o, v, n]) => (n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
+      out.push(new Uint8Array(h.buffer), name, data); dir.push(new Uint8Array(c.buffer), name);
+      at += 30 + name.length + data.length;
+    }
+    const size = dir.reduce((n, p) => n + p.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
+    return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  const x = (v) => String(v ?? "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").slice(0, 32000);
+  const col = (n) => { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  // styles: 1 header · 2 text · 3 text, shaded · 4 code · 5 code, shaded · 6 good · 7 bad · 8 to check · 9 title · 10 muted · 11 label · 12 number · 13 number, shaded · 14 percent
+  const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
+<fonts count="6"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF1F3A5F"/><name val="Calibri"/></font><font><sz val="11"/><name val="Consolas"/></font><font><sz val="10"/><color rgb="FF6B7280"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F6FA"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE3F4E8"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFBE3E3"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF3D6"/></patternFill></fill></fills>
+<borders count="2"><border/><border><bottom style="thin"><color rgb="FFD9DEE7"/></bottom></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="15">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+  const cell = (ref, v, st) => v == null || v === "" ? (st ? `<c r="${ref}" s="${st}"/>` : "")
+    : typeof v === "number" ? `<c r="${ref}" s="${st}"><v>${v}</v></c>`
+    : `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  /** A table: { name, cols: [{ h, w, kind: "text" | "code" | "num" }], rows, group(row) (a new shade where it changes), mark(row, i) (6 good, 7 bad, 8 to check) }. */
+  function table(t) {
+    const shade = [];
+    let last, on = false;
+    t.rows.forEach((r, i) => { const g = t.group ? t.group(r, i) : i; if (g !== last) { on = !on; last = g; } shade.push(!on); });
+    const body = t.rows.map((r, i) => `<row r="${i + 2}">${t.cols.map((c, j) => {
+      const m = t.mark?.(r, j);
+      const st = m || (c.kind === "code" ? (shade[i] ? 5 : 4) : c.kind === "num" ? (shade[i] ? 13 : 12) : shade[i] ? 3 : 2);
+      return cell(col(j) + (i + 2), r[j], st);
+    }).join("")}</row>`).join("");
+    const last2 = col(t.cols.length - 1) + (t.rows.length + 1);
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="15"/>
+<cols>${t.cols.map((c, j) => `<col min="${j + 1}" max="${j + 1}" width="${c.w || 18}" customWidth="1"/>`).join("")}</cols>
+<sheetData><row r="1" ht="30" customHeight="1">${t.cols.map((c, j) => cell(col(j) + 1, c.h, 1)).join("")}</row>${body}</sheetData>
+<autoFilter ref="A1:${last2}"/>
+<pageSetup orientation="landscape"/></worksheet>`;
+  }
+  /** A page of label and value lines (the summary): { name, title, lines: [[label, value, style?]] }. */
+  function page(p) {
+    const rows = [`<row r="1" ht="28" customHeight="1">${cell("A1", p.title, 9)}</row>`, ...p.lines.map(([l, v, st], i) =>
+      `<row r="${i + 3}">${cell("A" + (i + 3), l, l && v === undefined ? 11 : 0)}${v === undefined ? "" : cell("B" + (i + 3), v, st || (typeof v === "number" ? 12 : 2))}</row>`)];
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>
+<cols><col min="1" max="1" width="34" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols><sheetData>${rows.join("")}</sheetData></worksheet>`;
+  }
+  function book(sheets) {
+    const n = sheets.length, xml = (s) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${s}`;
+    const files = [
+      { name: "[Content_Types].xml", text: xml(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`) },
+      { name: "_rels/.rels", text: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`) },
+      { name: "xl/workbook.xml", text: xml(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${sheets.map((s, i) => s.cols ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${x(s.name.slice(0, 31))}'!$A$1:$${col(s.cols.length - 1)}$${s.rows.length + 1}</definedName>` : "").join("")}</definedNames></workbook>`) },
+      { name: "xl/_rels/workbook.xml.rels", text: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`) },
+      { name: "xl/styles.xml", text: STYLES },
+      ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: s.cols ? table(s) : page(s) })),
+    ];
+    return zip(files);
+  }
+  return { book };
+})();
+
+/** The results as a database: one row per document, per code, per medical detail and per question for the doctor.
+ * What the coder found is set beside what the reviewer decided; no quotes from the notes, no notes' text. */
 async function exportXlsx() {
   await loadHcc();
+  await loadCodes().catch(() => {});  // the names of codes the reviewer added
   const linked = new Set(pdfs.map((x) => x.caseId).filter(Boolean));
-  const items = [...pdfs.filter((x) => x.result),
-    ...finishedCases.filter((c) => !linked.has(c.id)).map((c) => ({ name: c.name || firstLine(c.note), text: c.note, result: c.result, review: c, state: "done" }))];
-  if (!items.length) { toast("No results yet.", "err"); return; }
-  let X;
-  try { X = await loadXlsx(); } catch { toast("The Excel writer didn't load. Reload the page and try again.", "err"); return; }
-  const checks = (x) => (x.caseId && finishedCases.find((c) => c.id === x.caseId)) || x.review || (cur && !cur.saved && cur.pdfItem === x.id ? cur : null) || x.draft || {};
-  const cell = (v) => String(v ?? "").slice(0, 32000);  // Excel's limit for one cell
-  const said = (x, c) => {
-    const r = (checks(x).reviews || {})[c.code];
-    return !r ? "" : r.verdict === "correct" ? "correct" : r.verdict === "details" ? `right code, wrong details: ${r.reason || ""}` : r.verdict === "wrong" ? `wrong: ${r.reason || ""}` : `should be ${r.with || "?"}: ${r.reason || ""}`;
-  };
-  const only = new Set(items.map((x) => x.sheet || "")).size === 1 ? sheets[items[0].sheet] : null;  // all from one spreadsheet: keep its columns
-  const plain = (list) => list.map((k) => k.code.replace(".", "")).join(", ");
-  const results = [[...(only ? only.header : ["filename", "ocr_text"]), "icd_codes", "icd_code_count", "suggested_icd_codes", "Codes from the assessment and plan", "Suggested codes from the rest of the note",
-                    "Possible conditions (not codes)", "HCC Codes Identified (CMS-HCC V28)", "Checked by a tester", "Tester's changes", "Codes not checked", "Codes the tester added", "Tester's comment"]];
-  const perCode = [["Note", "Part", "Code", "Description", "Diagnosis", "From the note", "Please check", "Tester"]];
-  const perPoss = [["Note", "Possible condition (not a code)", "From the note", "Why it's listed", "Tester"]];
-  const perMeta = [["Note", "Kind", "What", "Value", "Details", "From the note"]];
-  for (const x of items) {
-    const codes = x.result.codes || [], c = checks(x), label = x.src === "folder" ? x.root + "/" + x.name : x.name;
-    const base = only ? only.header.map((_, i) => cell(i === only.noteCol ? x.text : x.cells?.[i])) : [label, cell(x.text)];
-    const list = (part) => codes.filter((k) => (k.part === "history") === part).map((k) => `${k.code} ${k.description}`).join("\n");
-    const visit = codes.filter((k) => k.part !== "history");
-    results.push([...base, plain(visit), visit.length, plain(codes.filter((k) => k.part === "history")), list(false), list(true), (x.result.possible_conditions || []).map((q) => q.condition).join("\n"),
-      (hccFound(codes, "v28", hccPatient(x.result)) || []).map((h) => `HCC ${h.hcc} ${h.label}: ${h.codes.map((k) => k.code).join(", ")}${h.counted ? "" : h.under ? ` (not counted: HCC ${h.under} is more severe)` : " (not counted without heart failure)"}`).join("\n"),
-      x.state === "done" ? "Yes" : "No", codes.filter((k) => said(x, k) && said(x, k) !== "correct").map((k) => `${k.code}: ${said(x, k)}`).join("\n"),
-      x.state === "done" ? codes.filter((k) => !said(x, k)).map((k) => k.code).join(", ") : "",
-      (c.missed || []).map((m) => `${m.code} ${m.title || ""}: ${m.reason || ""}`).join("\n"), c.comment || ""]);
-    for (const k of codes) perCode.push([label, k.part === "history" ? "Suggested from the rest of the note" : "Assessment and plan", k.code, k.description,
-      k.condition || "", cell((k.evidence || []).join(" / ")), k.needs_review ? (k.review_reasons || []).join(" / ") || "yes" : "", said(x, k)]);
-    const md = x.result.metadata;
-    if (md) {
-      for (const k of [...MD_PATIENT, "date_of_service", "admission_date", "discharge_date"]) {  // the same rows every time
-        const f = (MD_PATIENT.includes(k) ? md.patient || {} : md.encounter || {})[k];
-        perMeta.push([label, "Patient", MD_FIELD[k] || k, mdHas(f) ? (k === "age" ? mdAge(f.value) : String(f.value)) : "not in the note", "", mdHas(f) ? f.quote || (f.from === "request" ? "(from the request)" : "") : ""]);
-      }
-      for (const [key, title, cols] of MD_GROUPS) for (const r of md[key] || []) {
-        const [first, second, ...rest] = cols.map(([c, , fn]) => fn ? fn(r[c]) : r[c] || "");
-        perMeta.push([label, title, first, second, rest.filter(Boolean).join(" · "), r.quote || ""]);
-      }
+  const docs = [...pdfs, ...finishedCases.filter((c) => !linked.has(c.id)).map((c) => ({ name: c.name || firstLine(c.note), result: c.result, caseId: c.id, state: "done", setting: c.options?.setting }))];
+  if (!docs.some((x) => x.result)) { toast("No results yet.", "err"); return; }
+  const caseOf = (x) => (x.caseId && finishedCases.find((c) => c.id === x.caseId)) || x.review || null;
+  const title = (code) => CODES?.map.get(code)?.t || "";
+  const docName = (x) => x.src === "folder" ? `${x.root}/${x.name}` : x.name;
+  const status = (x) => x.state === "done" ? "Reviewed" : x.state === "coded" ? "Ready to review" : isProblem(x) ? "Problem" : "In progress";
+  const DECISION = { correct: "Correct", details: "Correct (details fixed)", wrong: "Removed", replace: "Replaced" };
+  const SUGGESTED = { correct: "Coded", details: "Coded (details fixed)", wrong: "Not coded", replace: "Replaced" };
+  const md = (x) => x.result?.metadata || {};
+  const fact = (f, k) => (mdHas(f) ? (k === "age" ? mdAge(f.value) : String(f.value)) : "");
+  const patientOf = (x) => Object.fromEntries([...MD_PATIENT.map((k) => [k, fact((md(x).patient || {})[k], k)]),
+    ...["date_of_service", "admission_date", "discharge_date"].map((k) => [k, fact((md(x).encounter || {})[k], k)])]);
+  const hccText = (list, x) => (hccFound(list, "v28", hccPatient(x.result)) || []).map((h) => `HCC ${h.hcc} ${h.label}${h.counted ? "" : h.under ? ` (not counted: HCC ${h.under} is more severe)` : " (not counted)"}`).join("; ");
+
+  // every code of every document: the coder's, with the reviewer's decision, and the reviewer's own
+  const codeRows = [], perDoc = new Map();
+  for (const x of docs) {
+    if (!x.result) continue;
+    const c = caseOf(x), reviewed = x.state === "done" && c, p = patientOf(x), rows = [];
+    for (const k of x.result.codes || []) {
+      const r = reviewed ? c.reviews?.[k.code] : null, sug = k.part === "history";
+      const decision = !reviewed ? "Not reviewed yet" : !r ? "Not checked" : (sug ? SUGGESTED : DECISION)[r.verdict] || r.verdict;
+      const final = !r ? "To confirm" : r.verdict === "correct" || r.verdict === "details" ? "Yes" : "No";
+      rows.push({ code: k.code, desc: k.description, source: sug ? "Coder: rest of the note" : "Coder: this visit", decision, final,
+        to: r?.verdict === "replace" ? withList(r).join(", ") : "", note: r && r.verdict !== "correct" ? r.reason || "" : "", part: k.part });
+      for (const w of r?.verdict === "replace" ? withList(r) : []) rows.push({ code: w, desc: title(w), source: "Reviewer", decision: `Added (replaces ${k.code})`, final: "Yes", to: "", note: r.reason || "", part: "visit" });
     }
-    (x.result.possible_conditions || []).forEach((q, i) => perPoss.push([label, q.condition, cell((q.indicators || []).join(" / ")), q.why || "",
-      { ask: "worth asking the doctor", no: "not worth asking" }[(c.possReviews || {})[i]] || ""]));
+    for (const m of reviewed ? c.missed || [] : []) rows.push({ code: m.code, desc: m.title || title(m.code), source: "Reviewer", decision: "Added (missed by the coder)", final: "Yes", to: "", note: m.reason || "", part: "visit" });
+    perDoc.set(x, rows);
+    for (const r of rows) codeRows.push([docName(x), p.name, p.mrn, p.date_of_service, r.code, r.desc, r.source, r.decision, r.final, r.to, r.note,
+      hccText([{ code: r.code, part: r.part }], x)]);
   }
-  const book = X.utils.book_new();
-  const add = (name, rows, widths) => { const ws = X.utils.aoa_to_sheet(rows); ws["!cols"] = widths.map((w) => ({ wch: w })); X.utils.book_append_sheet(book, ws, name); };
-  add("Results", results, [...(only ? only.header.map((_, i) => (i === only.noteCol ? 60 : 30)) : [30, 60]), 30, 14, 26, 44, 44, 34, 44, 12, 40, 24, 34, 30]);
-  add("Codes", perCode, [28, 24, 10, 44, 30, 50, 40, 36]);
-  add("Possible conditions", perPoss, [28, 34, 50, 50, 22]);
-  if (perMeta.length > 1) add("Medical details", perMeta, [28, 20, 28, 24, 50, 60]);
-  X.writeFile(book, `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`);
-  toast("Results downloaded. The file has the notes' text in it, so keep it safe.");
+  const docRows = docs.map((x) => {
+    const p = patientOf(x), c = caseOf(x), rows = perDoc.get(x) || [];
+    const fin = rows.filter((r) => r.final === "Yes"), pend = rows.filter((r) => r.final === "To confirm");
+    const path = docName(x), cut = path.lastIndexOf("/");
+    return [path, cut > 0 ? path.slice(0, cut) : "", path.slice(cut + 1), p.name, p.age, p.sex, p.dob, p.mrn, p.account, p.date_of_service, p.admission_date, p.discharge_date,
+      (x.setting || c?.options?.setting) === "inpatient" ? "Hospital stay" : x.result ? "Office visit" : "", status(x) + (isProblem(x) && x.msg ? `: ${x.msg}` : ""),
+      fin.map((r) => r.code).join(", "), pend.map((r) => r.code + (r.part === "history" ? " (suggested)" : "")).join(", "),
+      rows.filter((r) => r.final === "No").map((r) => r.code).join(", "), rows.filter((r) => r.source === "Reviewer").map((r) => r.code).join(", "),
+      x.result ? hccText(fin.length ? fin.map((r) => ({ code: r.code, part: r.part })) : (x.result.codes || []), x) : "",
+      x.state === "done" ? c?.tester || settings.name || "" : "", x.state === "done" && c?.updated ? new Date(c.updated).toISOString().slice(0, 10) : "", c?.comment || ""];
+  });
+  // the medical details: the document, the patient, then what the note says, one item a row
+  const mdRows = [];
+  for (const x of docs) {
+    const m = x.result?.metadata;
+    if (!m) continue;
+    const p = patientOf(x), add = (cat, item, value, unit = "", date = "", details = "") => mdRows.push([docName(x), p.name, cat, item, value, unit, date, details]);
+    for (const k of MD_PATIENT) if (p[k]) add("Patient", MD_FIELD[k] || k, p[k]);
+    for (const k of ["date_of_service", "admission_date", "discharge_date"]) if (p[k]) add("Visit", MD_FIELD[k] || k, p[k]);
+    for (const [key, label, cols] of MD_GROUPS) for (const r of m[key] || []) {
+      const val = (c) => { const def = cols.find(([k]) => k === c); return def?.[2] ? def[2](r[c]) : r[c] || ""; };
+      const rest = cols.slice(2).filter(([k]) => !["unit", "date"].includes(k) && r[k]).map(([k, h, f]) => `${h}: ${f ? f(r[k]) : r[k]}`);
+      add(label, val(cols[0][0]) || (key === "care_plan" ? "Plan" : ""), val(cols[1]?.[0]), r.unit || "", r.date || "", rest.join(" · "));
+    }
+  }
+  const qRows = [];
+  for (const x of docs) (x.result?.possible_conditions || []).forEach((q, i) => {
+    const c = caseOf(x);
+    qRows.push([docName(x), patientOf(x).name, q.condition, q.why || "", { ask: "Worth asking the doctor", no: "Not worth asking" }[c?.possReviews?.[i]] || (x.state === "done" ? "Not answered" : "Not reviewed yet")]);
+  });
+
+  const s = totals(finishedCases), reviewed = docs.filter((x) => x.state === "done").length;
+  const MARK = { Yes: 6, No: 7, "To confirm": 8, Correct: 6, Coded: 6, "Correct (details fixed)": 6, "Coded (details fixed)": 6, Removed: 7, Replaced: 7, "Not coded": 7, "Not checked": 8, "Not reviewed yet": 8, Reviewed: 6, Problem: 7, "Ready to review": 8 };
+  const markBy = (...cols) => (r, j) => (cols.includes(j) ? MARK[r[j]] || (/^Added/.test(r[j]) ? 6 : /^Problem/.test(r[j]) ? 7 : 0) : 0);
+  const blob = XL.book([
+    { name: "Summary", title: "ICD-10 coding results", lines: [
+      ["Exported", fmtDate(Date.now())], ["Reviewer", settings.name || ""], ["Type of notes", settings.setting === "inpatient" ? "Hospital stays" : "Office visits"], ["", ""],
+      ["Documents"], ["Documents in this file", docs.length], ["Reviewed", reviewed], ["Ready to review", docs.filter((x) => x.state === "coded").length],
+      ["Still being read or coded", docs.filter((x) => !x.result && !isProblem(x)).length], ["Problems (couldn't be read or coded)", docs.filter(isProblem).length], ["", ""],
+      ["Reviewed codes"], ["Accuracy (of the codes checked)", s.precision ?? "", s.precision != null ? 14 : 2], ["Completeness", s.recall ?? "", s.recall != null ? 14 : 2],
+      ["Codes checked", `${s.suggested + s.sug - s.unchecked - s.sugUnchecked} of ${s.suggested + s.sug}`], ["Codes removed or replaced", s.wrong], ["Codes added by the reviewer", s.missed], ["", ""],
+      ["What's in this file"],
+      ["Documents", "One row per document: the patient, the visit, its status, and its final codes."],
+      ["Codes", "One row per code: what the coder suggested, the reviewer's decision, and whether it is in the final codes. Codes the reviewer added are rows too."],
+      ["Medical details", "One row per detail: the document, the patient, then what the note says (patient, visit, vitals, labs, medications and more)."],
+      ["Questions for the doctor", "Conditions the note's facts point to that the doctor didn't write. These are never codes."],
+      ["", ""], ["In final codes", "Yes: confirmed by the reviewer (or added by them). No: removed. To confirm: not checked yet."],
+      ["Keep this file safe", "It names patients."]] },
+    { name: "Documents", rows: docRows, group: (r, i) => i, mark: markBy(13),
+      cols: [{ h: "Document", w: 42 }, { h: "Folder", w: 26 }, { h: "File", w: 24 }, { h: "Patient name", w: 24 }, { h: "Age", w: 7, kind: "num" }, { h: "Sex", w: 9 },
+        { h: "Date of birth", w: 13 }, { h: "MRN", w: 14 }, { h: "Account", w: 14 }, { h: "Date of service", w: 14 }, { h: "Admitted", w: 12 }, { h: "Discharged", w: 12 },
+        { h: "Type of notes", w: 13 }, { h: "Status", w: 18 }, { h: "Final codes", w: 34, kind: "code" }, { h: "Codes to confirm", w: 34, kind: "code" },
+        { h: "Codes removed", w: 20, kind: "code" }, { h: "Codes added by the reviewer", w: 22, kind: "code" }, { h: "HCC categories (CMS-HCC V28)", w: 46 },
+        { h: "Reviewer", w: 16 }, { h: "Reviewed on", w: 12 }, { h: "Reviewer's comment", w: 40 }] },
+    { name: "Codes", rows: codeRows, group: (r) => r[0], mark: markBy(7, 8),
+      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "MRN", w: 14 }, { h: "Date of service", w: 14 }, { h: "Code", w: 11, kind: "code" },
+        { h: "Description", w: 56 }, { h: "Source", w: 22 }, { h: "Reviewer's decision", w: 24 }, { h: "In final codes", w: 13 }, { h: "Corrected to", w: 14, kind: "code" },
+        { h: "Reviewer's note", w: 40 }, { h: "HCC (CMS-HCC V28)", w: 34 }] },
+    { name: "Medical details", rows: mdRows, group: (r) => r[0],
+      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "Category", w: 20 }, { h: "Item", w: 30 }, { h: "Value", w: 26 }, { h: "Unit", w: 10 },
+        { h: "Date", w: 13 }, { h: "Details", w: 50 }] },
+    { name: "Questions for the doctor", rows: qRows, group: (r) => r[0], mark: markBy(4),
+      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "Possible condition", w: 34 }, { h: "Why it's suggested", w: 60 }, { h: "Reviewer's answer", w: 24 }] },
+  ].map((sh) => sh.cols ? { ...sh, rows: sh.rows.map((r) => r.map((v, j) => (sh.cols[j].kind === "num" && v !== "" && !isNaN(+v) ? +v : v))) } : sh));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("Results downloaded. The file names patients, so keep it safe.");
 }
 
 function dropItem(x) {

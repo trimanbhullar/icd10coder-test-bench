@@ -679,6 +679,7 @@
         <li>Download the results as an Excel file whenever you like.</li>
       </ol>
       <p style="max-width:720px">To begin, open Settings and enter your name, and the <b>address and key</b> Triman gave you.</p>
+      <p style="max-width:720px"><b>Were you sent a review file?</b> Press <b>Open a review file</b> below. The notes are ready to check straight away, and you don't need an address or a key.</p>
       <button class="btn primary lg" type="button" data-open-settings>Open Settings</button>
       </div>
       <svg class="welcome-art" viewBox="0 0 320 130" fill="none" aria-hidden="true">
@@ -697,14 +698,16 @@
     <div class="card add-card" id="add-card">
       <div class="add-row">
         <div class="add-text"><h2>Add documents</h2>
-          <span class="sub">A whole folder with its subfolders, or single files: PDF, fax (TIFF), picture, text, or an Excel file with one note in each row. You can also drop files here.</span></div>
+          <span class="sub">A whole folder with its subfolders, or single files: PDF, fax (TIFF), picture, text, or an Excel file with one note in each row. Or a review file someone sent you, with notes ready to check. You can also drop files here.</span></div>
         <div class="add-btns">
           <button class="btn primary" type="button" id="folder-btn">Choose a folder</button>
           <label class="btn" for="pdf-input" tabindex="0" id="pdf-label">Choose files</label>
           <button class="btn" type="button" id="paste-btn" aria-expanded="false" aria-controls="paste-box">Paste a note</button>
+          <button class="btn" type="button" id="review-btn">Open a review file</button>
         </div>
         <input type="file" id="pdf-input" accept=".pdf,.tif,.tiff,.png,.jpg,.jpeg,.txt,.md,.html,.htm,.xlsx,.xls,.csv,application/pdf,image/tiff,image/png,image/jpeg,text/plain,text/markdown,text/html,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple hidden>
         <input type="file" id="folder-input" webkitdirectory multiple hidden>
+        <input type="file" id="review-input" accept=".icd10review" hidden>
       </div>
       <div class="paste-box" id="paste-box" hidden>
         <textarea id="note" spellcheck="false" placeholder="Paste one note's text here…" aria-label="Paste a note"></textarea>
@@ -816,7 +819,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.13.0", build: "46d8090ba3fc" };
+const APP = { version: "1.14.0", build: "f47bf06326f3" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1156,7 +1159,7 @@ const fileKind = (name, type = "") => /\.(xlsx|xlsm|xls|csv)$/i.test(name) ? "sh
   : /\.(png|jpe?g)$/i.test(name) || /^image\/(png|jpeg)$/.test(type) ? "image"
   : /\.(txt|md|html?)$/i.test(name) || /^text\//.test(type) ? "text" : "";
 const FOLDER_KINDS = ["pdf", "tiff", "image", "text"];
-const hasOriginal = (x) => ["pdf", "tiff", "image"].includes(x?.kind) && !!(x.file || x.src === "folder");
+const hasOriginal = (x) => ["pdf", "tiff", "image"].includes(x?.kind) && !!(x.file || x.src === "folder" || (x.src === "review" && x.zip));
 let utifLib = null;
 function loadUtif() {  // UTIF.js 3.1.0 (vendor/utif, MIT): fax TIFFs, which browsers can't show by themselves
   return utifLib ||= new Promise((ok, bad) => {
@@ -1719,6 +1722,9 @@ async function localRead(item) {
 
 function addPdfs(files) {
   const kind = (f) => fileKind(f.name, f.type);
+  const isReview = (f) => /\.icd10review$/i.test(f.name);
+  [...files].filter(isReview).forEach((f) => openReview(f));
+  files = [...files].filter((f) => !isReview(f));
   [...files].filter((f) => kind(f) === "sheet").forEach(addSheet);
   const add = [...files].filter((f) => kind(f) && kind(f) !== "sheet");
   files = [...files].filter((f) => kind(f) !== "sheet");
@@ -1763,6 +1769,16 @@ const memFiles = new Map();  // the files of folders chosen in this visit: "fold
 let roots = {};              // Chrome and Edge: each chosen folder, so its files can be opened again after a reload
 async function fileOf(item) {
   if (item.file) return item.file;
+  if (item.src === "review") {  // a part of the review file it came in
+    if (!item.zip) throw new Error("This note's original wasn't included in the review file.");
+    let blob = reviewBlobs.get(item.root);
+    if (!blob) {
+      const h = roots[item.root];
+      if (!h || (await h.queryPermission({ mode: "read" }).catch(() => "denied")) !== "granted") throw Object.assign(new Error("access"), { access: item.root });
+      blob = await h.getFile(); reviewBlobs.set(item.root, blob);
+    }
+    return new File([blob.slice(item.zip.at, item.zip.at + item.zip.size)], item.name.split("/").pop(), { type: item.kind === "pdf" ? "application/pdf" : "" });
+  }
   if (item.src !== "folder") throw new Error("This file is gone; add it again.");
   const mem = memFiles.get(item.key);
   if (mem) return mem;
@@ -1846,6 +1862,7 @@ async function letIn(root) {  // Chrome and Edge: one click lets the bench see t
   if (dir) {
     try { if ((await dir.requestPermission({ mode: "read" })) === "granted") { locked.delete(root); sizeOcr(); pump(); return; } } catch { /* asked too often, or the folder moved */ }
   }
+  if (pdfs.some((x) => x.src === "review" && x.root === root)) { toast(`Open the review file ${root} again to see the originals.`); await pickReview(); return; }
   toast(`Choose the folder ${root} again, so the bench can carry on with it.`);
   if ("showDirectoryPicker" in window) pickFolder(); else $("#folder-input").click();
 }
@@ -1915,7 +1932,8 @@ function drawPdfs() {
       ${working && !paused && codingReady() ? '<button class="btn sm" type="button" data-q-pause>Pause</button>' : ""}
       ${working && paused ? '<button class="btn sm soft" type="button" data-q-resume>Resume</button>' : ""}
       ${have || finishedCases.length ? `<details class="menu" data-menu="dl"><summary class="btn sm">Download ▾</summary><div class="menu-pop">
-        <button type="button" data-dl="xlsx"><b>Results (Excel)</b><br><span class="sub">Every note's codes and your checks</span></button>
+        <button type="button" data-dl="xlsx"><b>Results (Excel or Google Sheets)</b><br><span class="sub">Every note's codes and your checks</span></button>
+        ${have ? `<button type="button" data-dl="review"><b>Review file, to send to a reviewer</b><br><span class="sub">The notes with their codes and originals: they open it and check, with no waiting</span></button>` : ""}
         ${finishedCases.length ? `<button type="button" data-dl="md">Report for Triman (.md)</button><button type="button" data-dl="copy">Copy a summary for an email</button><button type="button" data-dl="json">Data file (only if Triman asks)</button>` : ""}
         </div></details>` : ""}
       ${more ? `<details class="menu" data-menu="more"><summary class="btn sm" aria-label="More actions">More ▾</summary><div class="menu-pop">${more}</div></details>` : ""}
@@ -2068,104 +2086,140 @@ async function addSheet(file) {
       : `${file.name} couldn't be read as a spreadsheet.`, "err");
   }
 }
-// A styled Excel file, written by the bench itself (the free SheetJS can read Excel files but can't style them):
-// each sheet a table with a header row that stays in view, filters, set column widths, shading and colored decisions.
-const XL = (() => {
+// A zip file with nothing compressed, written and read by the bench itself: the results workbook (an .xlsx is a zip of
+// XML) and the review file. A Blob entry (an original PDF) is read once for its checksum and never held in memory.
+const ZIP = (() => {
   const T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
-  function zip(files) {  // stored, not compressed: a few megabytes at most
+  /** entries: [{ name, data: string | Uint8Array | Blob }] -> Blob */
+  async function store(entries, type = "application/zip", onStep) {
+    if (entries.length > 65000) throw new Error("toobig");
     const enc = new TextEncoder(), out = [], dir = [];
-    let at = 0;
-    for (const f of files) {
-      const name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+    let at = 0, i = 0;
+    for (const f of entries) {
+      const name = enc.encode(f.name), data = typeof f.data === "string" ? enc.encode(f.data) : f.data;
+      const size = data instanceof Blob ? data.size : data.length;
+      const crc = crc32(data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data);
       const h = new DataView(new ArrayBuffer(30)), c = new DataView(new ArrayBuffer(46));
-      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [12, 0x21, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2]]
+      [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [12, 0x21, 2], [14, crc, 4], [18, size, 4], [22, size, 4], [26, name.length, 2]]
         .forEach(([o, v, n]) => (n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true)));
-      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [14, 0x21, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [42, at, 4]]
+      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [14, 0x21, 2], [16, crc, 4], [20, size, 4], [24, size, 4], [28, name.length, 2], [42, at, 4]]
         .forEach(([o, v, n]) => (n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true)));
       out.push(new Uint8Array(h.buffer), name, data); dir.push(new Uint8Array(c.buffer), name);
-      at += 30 + name.length + data.length;
+      at += 30 + name.length + size;
+      if (at > 3.9e9) throw new Error("toobig");  // the plain zip format ends at 4 GB
+      onStep?.(++i);
     }
     const size = dir.reduce((n, p) => n + p.length, 0), e = new DataView(new ArrayBuffer(22));
-    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
-    return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true); e.setUint16(10, entries.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
+    return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
   }
+  /** Where each entry of a zip written by store() is: Map name -> { at, size } (read with blob.slice). */
+  async function read(blob) {
+    const tail = new DataView(await blob.slice(Math.max(0, blob.size - 22)).arrayBuffer());
+    if (tail.byteLength < 22 || tail.getUint32(0, true) !== 0x06054b50) throw new Error("format");
+    const n = tail.getUint16(10, true), size = tail.getUint32(12, true), off = tail.getUint32(16, true);
+    const cd = new DataView(await blob.slice(off, off + size).arrayBuffer()), dec = new TextDecoder(), files = new Map();
+    for (let p = 0, i = 0; i < n; i++) {
+      if (cd.getUint32(p, true) !== 0x02014b50) throw new Error("format");
+      const len = cd.getUint32(p + 20, true), nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true), at = cd.getUint32(p + 42, true);
+      files.set(dec.decode(new Uint8Array(cd.buffer, p + 46, nl)), { at: at + 30 + nl, size: len });
+      p += 46 + nl + xl + cl;
+    }
+    return files;
+  }
+  return { store, read };
+})();
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// The results workbook, made to read well in Google Sheets and Excel alike: one plain font, a grey header row that stays
+// in view with the first column, one line per row wherever possible (long text wraps only in its own wide columns),
+// a rule where each new document starts, the document's name greyed where it repeats, and decisions as colored words.
+const XL = (() => {
   const x = (v) => String(v ?? "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").slice(0, 32000);
   const col = (n) => { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
-  // styles: 1 header · 2 text · 3 text, shaded · 4 code · 5 code, shaded · 6 good · 7 bad · 8 to check · 9 title · 10 muted · 11 label · 12 number · 13 number, shaded · 14 percent
+  // fonts: 0 plain · 1 bold · 2 grey · 3 green · 4 red · 5 amber · 6 title
+  const BASE = { text: [0, 0], wrap: [0, 1], rep: [2, 0], bold: [1, 0], good: [3, 0], bad: [4, 0], warn: [5, 0], num: [0, 0, "right"] }, KINDS = Object.keys(BASE);
+  const st = (kind, top) => 5 + (top ? KINDS.length : 0) + KINDS.indexOf(kind);  // 0 default · 1 header · 2 title · 3 label · 4 percent
+  const xf = ([font, wrap, h], border) => `<xf numFmtId="0" fontId="${font}" fillId="0" borderId="${border}" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"${wrap ? ' wrapText="1"' : ""}${h ? ` horizontal="${h}"` : ""}/></xf>`;
+  const font = (extra = "", size = 10) => `<font>${extra}<sz val="${size}"/><name val="Arial"/></font>`;
   const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
-<fonts count="6"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF1F3A5F"/><name val="Calibri"/></font><font><sz val="11"/><name val="Consolas"/></font><font><sz val="10"/><color rgb="FF6B7280"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
-<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F6FA"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE3F4E8"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFBE3E3"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF3D6"/></patternFill></fill></fills>
-<borders count="2"><border/><border><bottom style="thin"><color rgb="FFD9DEE7"/></bottom></border></borders>
+<fonts count="7">${font()}${font("<b/>")}${font('<color rgb="FF9AA0A6"/>')}${font('<b/><color rgb="FF188038"/>')}${font('<b/><color rgb="FFC5221F"/>')}${font('<b/><color rgb="FFB06000"/>')}${font("<b/>", 14)}</fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F3F4"/></patternFill></fill></fills>
+<borders count="3"><border/><border><top style="thin"><color rgb="FFBDC1C6"/></top></border><border><bottom style="medium"><color rgb="FF5F6368"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="15">
-<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>
-<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top"/></xf>
-<xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>
-<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
-<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
-<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf>
+<cellXfs count="${5 + KINDS.length * 2}">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
+${[0, 1].map((b) => KINDS.map((k) => xf(BASE[k], b)).join("")).join("")}
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
-  const cell = (ref, v, st) => v == null || v === "" ? (st ? `<c r="${ref}" s="${st}"/>` : "")
-    : typeof v === "number" ? `<c r="${ref}" s="${st}"><v>${v}</v></c>`
-    : `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
-  /** A table: { name, cols: [{ h, w, kind: "text" | "code" | "num" }], rows, group(row) (a new shade where it changes), mark(row, i) (6 good, 7 bad, 8 to check) }. */
+  const cell = (ref, v, s) => v == null || v === "" ? (s ? `<c r="${ref}" s="${s}"/>` : "")
+    : typeof v === "number" ? `<c r="${ref}" s="${s}"><v>${v}</v></c>`
+    : `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  /** A table: { name, cols: [{ h, w, kind: "text" | "long" | "num", rep (greyed where it repeats), keep (shown even when empty) }],
+   *  rows, group(row) (a rule where it changes), mark(row, j) -> "good" | "bad" | "warn" }. Columns with nothing in them are left out. */
   function table(t) {
-    const shade = [];
-    let last, on = false;
-    t.rows.forEach((r, i) => { const g = t.group ? t.group(r, i) : i; if (g !== last) { on = !on; last = g; } shade.push(!on); });
-    const body = t.rows.map((r, i) => `<row r="${i + 2}">${t.cols.map((c, j) => {
-      const m = t.mark?.(r, j);
-      const st = m || (c.kind === "code" ? (shade[i] ? 5 : 4) : c.kind === "num" ? (shade[i] ? 13 : 12) : shade[i] ? 3 : 2);
-      return cell(col(j) + (i + 2), r[j], st);
-    }).join("")}</row>`).join("");
-    const last2 = col(t.cols.length - 1) + (t.rows.length + 1);
+    const use = t.cols.map((c, j) => j).filter((j) => t.cols[j].keep || t.rows.some((r) => r[j] !== "" && r[j] != null));
+    const cols = use.map((j) => t.cols[j]);
+    let last, prev = null;
+    const body = t.rows.map((r, i) => {
+      const g = t.group ? t.group(r, i) : i, first = g !== last;
+      last = g;
+      const cells = use.map((j, k) => {
+        const c = t.cols[j], v = c.kind === "num" && r[j] !== "" && r[j] != null && !isNaN(+r[j]) ? +r[j] : r[j];
+        const kind = t.mark?.(r, j) || (c.kind === "long" ? "wrap" : c.kind === "num" ? "num" : c.rep ? (!first && prev && prev[j] === r[j] ? "rep" : j === 0 ? "bold" : "text") : "text");
+        return cell(col(k) + (i + 2), v, st(kind, first && i > 0));
+      }).join("");
+      prev = r;
+      return `<row r="${i + 2}">${cells}</row>`;
+    }).join("");
+    const end = col(cols.length - 1) + (t.rows.length + 1);
+    t.ref = `A1:${end}`;
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="15"/>
-<cols>${t.cols.map((c, j) => `<col min="${j + 1}" max="${j + 1}" width="${c.w || 18}" customWidth="1"/>`).join("")}</cols>
-<sheetData><row r="1" ht="30" customHeight="1">${t.cols.map((c, j) => cell(col(j) + 1, c.h, 1)).join("")}</row>${body}</sheetData>
-<autoFilter ref="A1:${last2}"/>
-<pageSetup orientation="landscape"/></worksheet>`;
+<cols>${cols.map((c, j) => `<col min="${j + 1}" max="${j + 1}" width="${c.w || 18}" customWidth="1"/>`).join("")}</cols>
+<sheetData><row r="1" ht="26" customHeight="1">${cols.map((c, j) => cell(col(j) + 1, c.h, 1)).join("")}</row>${body}</sheetData>
+<autoFilter ref="${t.ref}"/></worksheet>`;
   }
-  /** A page of label and value lines (the summary): { name, title, lines: [[label, value, style?]] }. */
+  /** A page of label and value lines (the summary): { name, title, lines: [[label, value, "percent"?]] }; a label alone is a heading. */
   function page(p) {
-    const rows = [`<row r="1" ht="28" customHeight="1">${cell("A1", p.title, 9)}</row>`, ...p.lines.map(([l, v, st], i) =>
-      `<row r="${i + 3}">${cell("A" + (i + 3), l, l && v === undefined ? 11 : 0)}${v === undefined ? "" : cell("B" + (i + 3), v, st || (typeof v === "number" ? 12 : 2))}</row>`)];
+    const rows = [`<row r="1" ht="24" customHeight="1">${cell("A1", p.title, 2)}</row>`, ...p.lines.map(([l, v, kind], i) =>
+      `<row r="${i + 3}">${cell("A" + (i + 3), l, v === undefined ? 3 : st("text"))}${v === undefined ? "" : cell("B" + (i + 3), v, kind === "percent" ? 4 : typeof v === "number" ? st("text") : st("wrap"))}</row>`)];
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>
 <cols><col min="1" max="1" width="34" customWidth="1"/><col min="2" max="2" width="90" customWidth="1"/></cols><sheetData>${rows.join("")}</sheetData></worksheet>`;
   }
   function book(sheets) {
     const n = sheets.length, xml = (s) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${s}`;
-    const files = [
-      { name: "[Content_Types].xml", text: xml(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`) },
-      { name: "_rels/.rels", text: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`) },
-      { name: "xl/workbook.xml", text: xml(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${sheets.map((s, i) => s.cols ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${x(s.name.slice(0, 31))}'!$A$1:$${col(s.cols.length - 1)}$${s.rows.length + 1}</definedName>` : "").join("")}</definedNames></workbook>`) },
-      { name: "xl/_rels/workbook.xml.rels", text: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`) },
-      { name: "xl/styles.xml", text: STYLES },
-      ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: s.cols ? table(s) : page(s) })),
-    ];
-    return zip(files);
+    const name = (s) => x(s.name.replace(/[[\]:*?/\\]/g, " ").slice(0, 31));
+    const pages = sheets.map((s) => (s.cols ? table(s) : page(s)));
+    return ZIP.store([
+      { name: "[Content_Types].xml", data: xml(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`) },
+      { name: "_rels/.rels", data: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`) },
+      { name: "xl/workbook.xml", data: xml(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${name(s)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${sheets.map((s, i) => s.cols ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${name(s)}'!$${s.ref.replace(/([A-Z]+)(\d+)/g, "$1$$$2").replace(":", ":$")}</definedName>` : "").join("")}</definedNames></workbook>`) },
+      { name: "xl/_rels/workbook.xml.rels", data: xml(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`) },
+      { name: "xl/styles.xml", data: STYLES },
+      ...pages.map((p, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: p })),
+    ], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   }
   return { book };
 })();
 
-/** The results as a database: one row per document, per code, per medical detail and per question for the doctor.
+/** The results as a database: one row per document, per code, per HCC, per medical detail and per question for the doctor.
  * What the coder found is set beside what the reviewer decided; no quotes from the notes, no notes' text. */
 async function exportXlsx() {
   await loadHcc();
@@ -2183,10 +2237,9 @@ async function exportXlsx() {
   const fact = (f, k) => (mdHas(f) ? (k === "age" ? mdAge(f.value) : String(f.value)) : "");
   const patientOf = (x) => Object.fromEntries([...MD_PATIENT.map((k) => [k, fact((md(x).patient || {})[k], k)]),
     ...["date_of_service", "admission_date", "discharge_date"].map((k) => [k, fact((md(x).encounter || {})[k], k)])]);
-  const hccText = (list, x) => (hccFound(list, "v28", hccPatient(x.result)) || []).map((h) => `HCC ${h.hcc} ${h.label}${h.counted ? "" : h.under ? ` (not counted: HCC ${h.under} is more severe)` : " (not counted)"}`).join("; ");
 
   // every code of every document: the coder's, with the reviewer's decision, and the reviewer's own
-  const codeRows = [], perDoc = new Map();
+  const codeRows = [], hccRows = [], perDoc = new Map();
   for (const x of docs) {
     if (!x.result) continue;
     const c = caseOf(x), reviewed = x.state === "done" && c, p = patientOf(x), rows = [];
@@ -2200,32 +2253,33 @@ async function exportXlsx() {
     }
     for (const m of reviewed ? c.missed || [] : []) rows.push({ code: m.code, desc: m.title || title(m.code), source: "Reviewer", decision: "Added (missed by the coder)", final: "Yes", to: "", note: m.reason || "", part: "visit" });
     perDoc.set(x, rows);
-    for (const r of rows) codeRows.push([docName(x), p.name, p.mrn, p.date_of_service, r.code, r.desc, r.source, r.decision, r.final, r.to, r.note,
-      hccText([{ code: r.code, part: r.part }], x)]);
+    const kept = rows.filter((r) => r.final !== "No"), hccs = hccFound(kept.map((r) => ({ code: r.code, part: r.part })), "v28", hccPatient(x.result)) || [];
+    const hccOf = (code) => hccs.filter((h) => h.codes.some((k) => k.code === code)).map((h) => `HCC ${h.hcc}`).join(", ");
+    for (const r of rows) codeRows.push([docName(x), p.name, r.code, r.desc, r.source, r.decision, r.final, r.to, r.note, r.final === "No" ? "" : hccOf(r.code)]);
+    for (const h of hccs) hccRows.push([docName(x), p.name, `HCC ${h.hcc}`, h.label, h.codes.map((k) => k.code).join(", "),
+      h.counted ? "Yes" : h.under ? `No: HCC ${h.under} is more severe` : "No: needs heart failure", kept.some((r) => r.final === "To confirm" && h.codes.some((k) => k.code === r.code)) ? "Codes to confirm" : "Final codes"]);
   }
   const docRows = docs.map((x) => {
     const p = patientOf(x), c = caseOf(x), rows = perDoc.get(x) || [];
-    const fin = rows.filter((r) => r.final === "Yes"), pend = rows.filter((r) => r.final === "To confirm");
-    const path = docName(x), cut = path.lastIndexOf("/");
-    return [path, cut > 0 ? path.slice(0, cut) : "", path.slice(cut + 1), p.name, p.age, p.sex, p.dob, p.mrn, p.account, p.date_of_service, p.admission_date, p.discharge_date,
+    const list = (f) => rows.filter(f).map((r) => r.code).join(", ");
+    return [docName(x), p.name, p.age, p.sex, p.dob, p.mrn, p.account, p.date_of_service, p.admission_date, p.discharge_date,
       (x.setting || c?.options?.setting) === "inpatient" ? "Hospital stay" : x.result ? "Office visit" : "", status(x) + (isProblem(x) && x.msg ? `: ${x.msg}` : ""),
-      fin.map((r) => r.code).join(", "), pend.map((r) => r.code + (r.part === "history" ? " (suggested)" : "")).join(", "),
-      rows.filter((r) => r.final === "No").map((r) => r.code).join(", "), rows.filter((r) => r.source === "Reviewer").map((r) => r.code).join(", "),
-      x.result ? hccText(fin.length ? fin.map((r) => ({ code: r.code, part: r.part })) : (x.result.codes || []), x) : "",
+      x.result ? rows.filter((r) => r.final !== "No").length : "", list((r) => r.final === "Yes"), list((r) => r.final === "To confirm"), list((r) => r.final === "No"), list((r) => r.source === "Reviewer"),
       x.state === "done" ? c?.tester || settings.name || "" : "", x.state === "done" && c?.updated ? new Date(c.updated).toISOString().slice(0, 10) : "", c?.comment || ""];
   });
   // the medical details: the document, the patient, then what the note says, one item a row
-  const mdRows = [];
+  const mdRows = [], OWN = ["unit", "date", "flag", "status", "reference_range"];
   for (const x of docs) {
     const m = x.result?.metadata;
     if (!m) continue;
-    const p = patientOf(x), add = (cat, item, value, unit = "", date = "", details = "") => mdRows.push([docName(x), p.name, cat, item, value, unit, date, details]);
+    const p = patientOf(x), add = (cat, item, value, unit = "", flag = "", range = "", date = "", more = "") => mdRows.push([docName(x), p.name, cat, item, value, unit, flag, range, date, more]);
     for (const k of MD_PATIENT) if (p[k]) add("Patient", MD_FIELD[k] || k, p[k]);
     for (const k of ["date_of_service", "admission_date", "discharge_date"]) if (p[k]) add("Visit", MD_FIELD[k] || k, p[k]);
     for (const [key, label, cols] of MD_GROUPS) for (const r of m[key] || []) {
-      const val = (c) => { const def = cols.find(([k]) => k === c); return def?.[2] ? def[2](r[c]) : r[c] || ""; };
-      const rest = cols.slice(2).filter(([k]) => !["unit", "date"].includes(k) && r[k]).map(([k, h, f]) => `${h}: ${f ? f(r[k]) : r[k]}`);
-      add(label, val(cols[0][0]) || (key === "care_plan" ? "Plan" : ""), val(cols[1]?.[0]), r.unit || "", r.date || "", rest.join(" · "));
+      const show = ([k, , f]) => (f ? f(r[k]) : r[k] || "");
+      const main = cols.filter(([k]) => !OWN.includes(k));
+      add(label.replace(", follow-up and code status", " and follow-up"), show(main[0]) || (key === "care_plan" ? "Plan" : ""), main[1] ? show(main[1]) : "", r.unit || "", r.flag || r.status || "",
+        r.reference_range || "", r.date || "", main.slice(2).filter(([k]) => r[k]).map((c) => `${c[1]}: ${show(c)}`).join(" · "));
     }
   }
   const qRows = [];
@@ -2235,45 +2289,124 @@ async function exportXlsx() {
   });
 
   const s = totals(finishedCases), reviewed = docs.filter((x) => x.state === "done").length;
-  const MARK = { Yes: 6, No: 7, "To confirm": 8, Correct: 6, Coded: 6, "Correct (details fixed)": 6, "Coded (details fixed)": 6, Removed: 7, Replaced: 7, "Not coded": 7, "Not checked": 8, "Not reviewed yet": 8, Reviewed: 6, Problem: 7, "Ready to review": 8 };
-  const markBy = (...cols) => (r, j) => (cols.includes(j) ? MARK[r[j]] || (/^Added/.test(r[j]) ? 6 : /^Problem/.test(r[j]) ? 7 : 0) : 0);
-  const blob = XL.book([
+  const MARK = { Yes: "good", No: "bad", "To confirm": "warn", Correct: "good", Coded: "good", "Correct (details fixed)": "good", "Coded (details fixed)": "good", Removed: "bad", Replaced: "bad", "Not coded": "bad",
+    "Not checked": "warn", "Not reviewed yet": "warn", "Not answered": "warn", Reviewed: "good", "Ready to review": "warn", "Worth asking the doctor": "good", "Final codes": "good", "Codes to confirm": "warn" };
+  const markBy = (...cols) => (r, j) => (cols.includes(j) ? MARK[r[j]] || (/^Added/.test(r[j]) ? "good" : /^Problem|^No:/.test(r[j]) ? "bad" : null) : null);
+  const D = { h: "Document", w: 40, rep: true, keep: true }, PN = { h: "Patient name", w: 22, rep: true };
+  const blob = await XL.book([
     { name: "Summary", title: "ICD-10 coding results", lines: [
-      ["Exported", fmtDate(Date.now())], ["Reviewer", settings.name || ""], ["Type of notes", settings.setting === "inpatient" ? "Hospital stays" : "Office visits"], ["", ""],
-      ["Documents"], ["Documents in this file", docs.length], ["Reviewed", reviewed], ["Ready to review", docs.filter((x) => x.state === "coded").length],
+      ["Exported", fmtDate(Date.now())], ["Reviewer", settings.name || ""], ["", ""],
+      ["Documents"], ["In this file", docs.length], ["Reviewed", reviewed], ["Ready to review", docs.filter((x) => x.state === "coded").length],
       ["Still being read or coded", docs.filter((x) => !x.result && !isProblem(x)).length], ["Problems (couldn't be read or coded)", docs.filter(isProblem).length], ["", ""],
-      ["Reviewed codes"], ["Accuracy (of the codes checked)", s.precision ?? "", s.precision != null ? 14 : 2], ["Completeness", s.recall ?? "", s.recall != null ? 14 : 2],
+      ["Reviewed codes"], ["Accuracy (of the codes checked)", s.precision ?? "–", s.precision != null ? "percent" : ""], ["Completeness", s.recall ?? "–", s.recall != null ? "percent" : ""],
       ["Codes checked", `${s.suggested + s.sug - s.unchecked - s.sugUnchecked} of ${s.suggested + s.sug}`], ["Codes removed or replaced", s.wrong], ["Codes added by the reviewer", s.missed], ["", ""],
-      ["What's in this file"],
-      ["Documents", "One row per document: the patient, the visit, its status, and its final codes."],
-      ["Codes", "One row per code: what the coder suggested, the reviewer's decision, and whether it is in the final codes. Codes the reviewer added are rows too."],
+      ["The tabs"],
+      ["Documents", "One row per document: the patient, the visit, its status and its codes."],
+      ["Codes", "One row per code: what the coder suggested, the reviewer's decision, and whether it is a final code. Codes the reviewer added have rows too."],
+      ["HCC", "One row per HCC category (CMS-HCC V28) each document's codes map to."],
       ["Medical details", "One row per detail: the document, the patient, then what the note says (patient, visit, vitals, labs, medications and more)."],
-      ["Questions for the doctor", "Conditions the note's facts point to that the doctor didn't write. These are never codes."],
-      ["", ""], ["In final codes", "Yes: confirmed by the reviewer (or added by them). No: removed. To confirm: not checked yet."],
+      ["Questions for the doctor", "Conditions the note's facts point to that the doctor didn't write. These are never codes."], ["", ""],
+      ["Reading the tables"],
+      ["In final codes", "Yes: confirmed or added by the reviewer. No: removed. To confirm: not checked yet."],
+      ["Grey text", "The same document (or patient) as the row above. A thin line marks where the next document starts."],
+      ["Empty columns", "A column with nothing in it for any document is left out."],
       ["Keep this file safe", "It names patients."]] },
-    { name: "Documents", rows: docRows, group: (r, i) => i, mark: markBy(13),
-      cols: [{ h: "Document", w: 42 }, { h: "Folder", w: 26 }, { h: "File", w: 24 }, { h: "Patient name", w: 24 }, { h: "Age", w: 7, kind: "num" }, { h: "Sex", w: 9 },
-        { h: "Date of birth", w: 13 }, { h: "MRN", w: 14 }, { h: "Account", w: 14 }, { h: "Date of service", w: 14 }, { h: "Admitted", w: 12 }, { h: "Discharged", w: 12 },
-        { h: "Type of notes", w: 13 }, { h: "Status", w: 18 }, { h: "Final codes", w: 34, kind: "code" }, { h: "Codes to confirm", w: 34, kind: "code" },
-        { h: "Codes removed", w: 20, kind: "code" }, { h: "Codes added by the reviewer", w: 22, kind: "code" }, { h: "HCC categories (CMS-HCC V28)", w: 46 },
-        { h: "Reviewer", w: 16 }, { h: "Reviewed on", w: 12 }, { h: "Reviewer's comment", w: 40 }] },
-    { name: "Codes", rows: codeRows, group: (r) => r[0], mark: markBy(7, 8),
-      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "MRN", w: 14 }, { h: "Date of service", w: 14 }, { h: "Code", w: 11, kind: "code" },
-        { h: "Description", w: 56 }, { h: "Source", w: 22 }, { h: "Reviewer's decision", w: 24 }, { h: "In final codes", w: 13 }, { h: "Corrected to", w: 14, kind: "code" },
-        { h: "Reviewer's note", w: 40 }, { h: "HCC (CMS-HCC V28)", w: 34 }] },
+    { name: "Documents", rows: docRows, group: (r, i) => i, mark: markBy(11),
+      cols: [{ ...D, rep: false }, { h: "Patient name", w: 24 }, { h: "Age", w: 6, kind: "num" }, { h: "Sex", w: 9 }, { h: "Date of birth", w: 13 }, { h: "MRN", w: 14 }, { h: "Account", w: 14 },
+        { h: "Date of service", w: 14 }, { h: "Admitted", w: 12 }, { h: "Discharged", w: 12 }, { h: "Type of notes", w: 13 }, { h: "Status", w: 17, keep: true }, { h: "Codes", w: 7, kind: "num" },
+        { h: "Final codes", w: 46, kind: "long" }, { h: "Codes to confirm", w: 46, kind: "long" }, { h: "Codes removed", w: 20, kind: "long" }, { h: "Codes added by the reviewer", w: 20, kind: "long" },
+        { h: "Reviewer", w: 16 }, { h: "Reviewed on", w: 12 }, { h: "Reviewer's comment", w: 40, kind: "long" }] },
+    { name: "Codes", rows: codeRows, group: (r) => r[0], mark: markBy(5, 6),
+      cols: [D, PN, { h: "Code", w: 11, keep: true }, { h: "Description", w: 64, kind: "long" }, { h: "Source", w: 21 }, { h: "Reviewer's decision", w: 24, keep: true }, { h: "In final codes", w: 13, keep: true },
+        { h: "Corrected to", w: 14 }, { h: "Reviewer's note", w: 40, kind: "long" }, { h: "HCC", w: 12 }] },
+    { name: "HCC", rows: hccRows, group: (r) => r[0], mark: markBy(5, 6),
+      cols: [D, PN, { h: "HCC", w: 9, keep: true }, { h: "Category", w: 52, kind: "long" }, { h: "From the codes", w: 28, kind: "long" }, { h: "Counted", w: 30 }, { h: "Based on", w: 17 }] },
     { name: "Medical details", rows: mdRows, group: (r) => r[0],
-      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "Category", w: 20 }, { h: "Item", w: 30 }, { h: "Value", w: 26 }, { h: "Unit", w: 10 },
-        { h: "Date", w: 13 }, { h: "Details", w: 50 }] },
+      cols: [D, PN, { h: "Category", w: 20, rep: true, keep: true }, { h: "Item", w: 30, keep: true }, { h: "Value", w: 34, kind: "long" }, { h: "Unit", w: 9 }, { h: "Flag or status", w: 13 }, { h: "Normal range", w: 14 },
+        { h: "Date", w: 12 }, { h: "More", w: 44, kind: "long" }] },
     { name: "Questions for the doctor", rows: qRows, group: (r) => r[0], mark: markBy(4),
-      cols: [{ h: "Document", w: 42 }, { h: "Patient name", w: 22 }, { h: "Possible condition", w: 34 }, { h: "Why it's suggested", w: 60 }, { h: "Reviewer's answer", w: 24 }] },
-  ].map((sh) => sh.cols ? { ...sh, rows: sh.rows.map((r) => r.map((v, j) => (sh.cols[j].kind === "num" && v !== "" && !isNaN(+v) ? +v : v))) } : sh));
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`;
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      cols: [D, PN, { h: "Possible condition", w: 32, keep: true }, { h: "Why it's suggested", w: 70, kind: "long" }, { h: "Reviewer's answer", w: 24, keep: true }] },
+  ]);
+  saveBlob(blob, `icd10-results-${new Date().toISOString().slice(0, 10)}.xlsx`);
   toast("Results downloaded. The file names patients, so keep it safe.");
 }
+
+// ---------------------------------------------------------------- the review file: processed here, checked somewhere else
+// One file with every coded note: its text, its codes and (when the bench can open it) its original PDF, fax or picture.
+// A reviewer opens it on their own bench and the notes are ready to check at once: no server, no key, no waiting.
+// Opening a newer file from the same run adds only the notes that are new; checks already made are kept.
+
+const reviewBlobs = new Map();  // the review files opened in this visit: file name -> Blob
+async function saveReview() {
+  const items = pdfs.filter((x) => x.result && x.text);
+  if (!items.length) { toast("No notes have codes yet.", "err"); return; }
+  toast(`Putting together the review file for ${num(items.length)} note${items.length === 1 ? "" : "s"}…`);
+  const entries = [], docs = [];
+  let missing = 0, n = 0;
+  for (const x of items) {
+    const name = x.src === "folder" ? `${x.root}/${x.name}` : x.name;
+    const d = { key: (x.key || `${x.via || "note"}:${x.id}:${name}`).replace(/^review:/, ""), name, kind: x.kind || "text", pages: x.pages || 0, via: x.via || "", ocrModel: x.ocrModel || "", ocrCut: x.ocrCut || 0,
+      text: x.text, result: x.result, setting: x.setting || "", ms: x.ms || 0, model: x.model || "", server: x.server || "" };
+    if (hasOriginal(x)) {
+      try {
+        const f = await fileOf(x);
+        d.file = `originals/${String(++n).padStart(5, "0")}${(name.match(/\.[a-z0-9]{2,5}$/i) || [""])[0].toLowerCase()}`;
+        entries.push({ name: d.file, data: f });
+      } catch (err) { missing++; if (err?.access) locked.add(err.access); }
+    }
+    docs.push(d);
+  }
+  entries.unshift({ name: "review.json", data: JSON.stringify({ format: "icd10-review", version: 1, app: APP.version, created: new Date().toISOString(), from: settings.name || "", docs }) });
+  let blob;
+  try { blob = await ZIP.store(entries, "application/octet-stream"); }
+  catch (err) { toast(err?.message === "toobig" ? "These documents are too many for one review file (4 GB at most). Remove some from the list and save two files." : "The review file couldn't be put together.", "err"); return; }
+  saveBlob(blob, `icd10-review-${new Date().toISOString().slice(0, 10)}-${items.length}-notes.icd10review`);
+  renderPdfs();
+  toast(`Review file saved: ${num(items.length)} note${items.length === 1 ? "" : "s"}, ${(blob.size / 1048576).toFixed(blob.size < 10485760 ? 1 : 0)} MB${missing ? `. ${num(missing)} original${missing === 1 ? "" : "s"} couldn't be included: let the bench see the folder again, then save once more` : ""}. It holds patients' documents, so send it only by a safe route.`, missing ? "err" : "");
+}
+async function openReview(file, handle) {
+  let files, man;
+  try {
+    files = await ZIP.read(file);
+    const m = files.get("review.json");
+    man = JSON.parse(await file.slice(m.at, m.at + m.size).text());
+    if (man.format !== "icd10-review" || !Array.isArray(man.docs)) throw new Error("format");
+  } catch { toast(`${file.name} isn't a review file from this bench.`, "err"); return; }
+  const root = file.name;
+  reviewBlobs.set(root, file);
+  if (handle) { roots[root] = handle; queueStore.set("roots", roots).catch(() => {}); }
+  locked.delete(root);
+  const have = new Map(pdfs.filter((x) => x.src === "review").map((x) => [x.key, x]));
+  let added = 0, known = 0;
+  for (const d of man.docs) {
+    if (!d?.text || !d.result || !d.key) continue;
+    const key = "review:" + d.key, zip = (d.file && files.get(d.file)) || null, old = have.get(key);
+    if (old) { known++; old.root = root; old.zip = zip; savedSig.delete(old.id); continue; }  // its checks are kept; its original is in this file now
+    pdfs.push({ id: pdfNext++, src: "review", root, key, name: String(d.name || "Note"), kind: d.kind || "text", pages: d.pages || 0, via: d.via || "", ocrModel: d.ocrModel || "", ocrCut: d.ocrCut || 0,
+      text: d.text, result: d.result, setting: d.setting || "outpatient", ms: d.ms || 0, model: d.model || MODEL, server: d.server || "", zip, state: "coded", msg: "" });
+    added++;
+  }
+  if (added) { qView = "check"; qShow = Q_PAGE; local.set("tb-qview", qView); }
+  origFor = null;
+  renderPdfs(); renderReviewEmpty();
+  toast(added ? `${num(added)} note${added === 1 ? " is" : "s are"} ready to check${man.from ? `, sent by ${man.from}` : ""}${known ? `. ${num(known)} you already had are kept as they were` : ""}.`
+    : known ? `You already have all ${num(known)} notes of this file; your checks are kept.` : "This review file has no notes in it.", added || known ? "" : "err");
+}
+async function pickReview() {
+  if (!("showOpenFilePicker" in window)) { $("#review-input").click(); return; }
+  let handle;
+  try { [handle] = await showOpenFilePicker({ id: "icd10-review", types: [{ description: "ICD-10 review file", accept: { "application/octet-stream": [".icd10review"] } }] }); }
+  catch (err) { if (err?.name !== "AbortError") $("#review-input").click(); return; }
+  openReview(await handle.getFile(), handle);  // Chrome and Edge keep the way to the file, so the originals show after a reload too
+}
+$("#review-btn").onclick = pickReview;
+$("#review-input").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) openReview(f); };
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-orig-access]");
+  if (!b) return;
+  await letIn(b.dataset.origAccess);
+  if (!locked.has(b.dataset.origAccess) && cur) noteView("orig");
+});
 
 function dropItem(x) {
   const was = x.state;
@@ -2333,6 +2466,7 @@ $("#pdf-q").onclick = async (e) => {
   }
   else if (b.hasAttribute("data-case-clear")) clearFinished();
   else if (b.dataset.dl === "xlsx") exportXlsx();
+  else if (b.dataset.dl === "review") saveReview();
   else if (b.dataset.dl === "md") exportMd();
   else if (b.dataset.dl === "json") exportJson();
   else if (b.dataset.dl === "copy") copySummary();
@@ -2841,7 +2975,9 @@ async function showOriginal(item) {
     await src.done();
   } catch (err) {
     if (err?.access) { locked.add(err.access); renderPdfs(); }
-    box.innerHTML = `<p class="sub">${err?.access ? `To show the original, let the bench see the folder “${esc(err.access)}” again: the button is on the Documents screen.` : "The original couldn't be shown. The note's text is under Text."}</p>`;
+    origFor = null;  // asked for again once the bench can see the file
+    box.innerHTML = err?.access ? `<p class="sub">The bench needs to be let back into “${esc(err.access)}” to show the originals.</p><button class="btn sm primary" type="button" data-orig-access="${esc(err.access)}">Show the originals</button>`
+      : `<p class="sub">${esc(/review file/.test(err?.message || "") ? err.message : "The original couldn't be shown.")} The note's text is under Text.</p>`;
     if (!$("#orig-view").hidden && origFor === item.id) {  // show the text meanwhile; the reason stays under Original
       $("#note-view").hidden = false; $("#orig-view").hidden = true;
       $$(".np-view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.nv === "text")));

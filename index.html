@@ -348,7 +348,9 @@
   .verdict button[data-v="correct"][aria-pressed="true"], .nc-verdict button[data-v="agree"][aria-pressed="true"] { background: var(--good); color: #fff; }
   .verdict button[data-v="wrong"][aria-pressed="true"], .verdict button[data-v="replace"][aria-pressed="true"],
   .nc-verdict button[data-v="should"][aria-pressed="true"], .nc-verdict button[data-v="other"][aria-pressed="true"] { background: var(--critical); color: #fff; }
-  .pdf-q { max-height: 440px; overflow-y: auto; }
+  /* the list reaches the bottom of the screen (--q-top: where it starts on the page), and is never a small box */
+  .pdf-q { max-height: max(440px, calc(100dvh - var(--q-top, 260px) - 24px)); overflow-y: auto; }
+  @supports (zoom: 1) { .pdf-q { max-height: max(440px, calc(125dvh - var(--q-top, 320px) - 30px)); } }  /* the page is shown at 80% (html zoom) */
   .pdf-q-head { position: sticky; top: 0; z-index: 1; }
   main.wrap { padding-bottom: 150px; }
   @media (max-width: 720px) {
@@ -819,7 +821,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.14.0", build: "f47bf06326f3" };
+const APP = { version: "1.15.0", build: "f92e0fbb3ace" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -829,7 +831,8 @@ const unreachable = (err) => err instanceof TypeError && /fetch|network|load fai
 const OFF_CODES = ["model_not_found", "service_unavailable", "model_unavailable", "backend_unavailable"];
 // on the gateway PC (served by the coder at /ui/test-bench/) notes go through the local gateway, so usage is still counted
 const LOCAL = ["127.0.0.1", "localhost"].includes(location.hostname);
-const DEFAULT_API = LOCAL ? "http://127.0.0.1:8080/v1" : "https://x8.tailf4b79c.ts.net/v1";
+// the https address on that PC too: a plain http:// address gets six requests at a time from a browser, https has no such limit
+const DEFAULT_API = "https://x8.tailf4b79c.ts.net/v1";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -843,13 +846,13 @@ const local = {
   del(k) { try { localStorage.removeItem(k); } catch {} },
 };
 
-function toast(msg, kind = "") {
+function toast(msg, kind = "", ms = 0) {
   const el = document.createElement("div");
   el.className = "toast " + kind;
   if (kind !== "err") el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4.5 4.5L19 7.5"/></svg>';
   el.append(msg);
   $("#toasts").append(el);
-  setTimeout(() => el.remove(), kind === "err" ? 10000 : 6000);
+  setTimeout(() => el.remove(), ms || (kind === "err" ? 10000 : 6000));
 }
 function confirmBox(title, body, ok = "OK", danger = false) {
   return new Promise((resolve) => {
@@ -991,7 +994,13 @@ $("#s-coder-ours").onclick = () => { $("#s-coder-url").value = DEFAULT_API; dele
 // browsers block http:// calls from an https page, except to this computer
 const blockedHttp = (url) => location.protocol === "https:" && /^http:/i.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
 const HTTP_BLOCKED = "This page is on https, so browsers won't let it call an http:// address. Use the server's https address (for example its Tailscale name).";
-const connectError = (err) => unreachable(err) ? "Couldn't reach it. Check the address and that the server is on."
+const CHECK_MS = 20000;
+const SLOW_CHECK = "no answer in 20 seconds";
+// a plain http:// address (this computer's own gateway): the browser sends it six requests at a time and no more
+const plainHttp = (url) => /^http:/i.test(url || "");
+const HTTP_SLOW = " This http:// address takes only a few notes at a time: for a large batch, use the server's https address, which is several times faster.";
+const connectError = (err) => err.message === SLOW_CHECK ? "The server is there but busy and didn't answer the check in 20 seconds. Notes already sent are not affected."
+  : unreachable(err) ? "Couldn't reach it. Check the address and that the server is on."
   : err.message === "the key wasn't accepted" ? "The key wasn't accepted. Check that it was pasted in full."
   : err.message === "the key is paused" ? "This key is paused. Ask Triman to switch it back on."
   : "Couldn't connect: " + err.message + ".";
@@ -1018,7 +1027,7 @@ $("#s-coder-test").onclick = async () => {
     fillCoderModels(ids, $("#s-coder-model").value || MODEL);
     const m = $("#s-coder-model").value;
     // a good key with the coder switched off still counts: notes wait and start by themselves
-    done(ids.includes(m) ? `Connected. Notes will be coded with ${m}.`
+    done(ids.includes(m) ? `Connected. Notes will be coded with ${m}.${plainHttp(base) ? HTTP_SLOW : ""}`
       : m ? `Your key works, but ${m} isn't running right now. Notes will wait and start by themselves once it's back.`
       : "Connected, but this server lists no models.", !!m);
   } catch (err) { done(connectError(err), false); }
@@ -1055,7 +1064,10 @@ async function listModels(url, key) {
   const tries = /\/v\d+$/.test(url) ? [url] : [url + "/v1", url];
   let last;
   for (const base of tries) {
-    const r = await fetch(base + "/models", { headers: key ? { Authorization: "Bearer " + key } : {} });
+    // never waits for ever: a browser gives a plain http:// address six requests at a time, and notes being coded can hold them all
+    let r;
+    try { r = await fetch(base + "/models", { headers: key ? { Authorization: "Bearer " + key } : {}, signal: AbortSignal.timeout(CHECK_MS) }); }
+    catch (err) { if (err?.name === "TimeoutError") throw new Error(SLOW_CHECK); throw err; }
     if (r.status === 401) throw new Error("the key wasn't accepted");
     if (r.status === 403) throw new Error("the key is paused");
     const j = r.ok ? await r.json().catch(() => null) : null;
@@ -1075,6 +1087,7 @@ $("#settings-dlg").addEventListener("close", () => {
   if (offline) { setOffline(""); }  // a new server: try it rather than wait on the old one
   ocrHold = ""; ocrWait = ""; ocrUntil = 0; coderUntil = 0; noBoth = false;
   if (scanReady()) sizeOcr();
+  coderSeqs = 0; if (codingReady()) sizeCoder();
   renderConn(); renderPdfs(); pump();
   toast("Settings saved.");
 });
@@ -1486,7 +1499,21 @@ async function pool(list, limit, work) {
 // One list of notes: each is read, sent for codes without being asked, then checked one at a time.
 // States: reading -> (scan -> ocr) -> ready -> coding -> coded -> done; error = can't be read, failed = no codes yet,
 // held = the tester cancelled before it got its codes (it stays in the list and can be started again).
-const AT_ONCE = 8;  // notes getting codes at the same time (the server takes far more; this keeps one tester from crowding out the rest)
+// Notes getting codes at the same time. Each note is several long model requests at once (its readings, its two codings,
+// its medical details). Measured on the RTX 3090 with real notes: the model server's memory holds about 44 of those
+// requests, which 12 or so notes keep full (about 550 tokens a second written, against 300 with 6 notes); more notes
+// only wait in its queue. So: a sixth of what the server says it works on at once, between 8 and 16. A plain http://
+// address gets six connections from the browser: five notes, and one left for the checks.
+let coderSeqs = 0;  // what the coder's model server works on at once (its model list says), 0: not known
+const atOnce = () => plainHttp(coderApi()) ? 5 : coderSeqs ? Math.max(8, Math.min(16, Math.round(coderSeqs / 6))) : 8;
+async function sizeCoder() {
+  try {
+    const r = await fetch(coderApi() + "/models", { headers: { Authorization: "Bearer " + coderKey() }, signal: AbortSignal.timeout(CHECK_MS) });
+    const seqs = ((await r.json()).data || []).filter((m) => !isCoder(m.id) && !/chandra|ocr/i.test(m.id)).map((m) => +m.max_num_seqs || 0);
+    coderSeqs = Math.max(0, ...seqs);
+    pump();
+  } catch { /* keep what is known */ }
+}
 let coding = 0, paused = local.get("tb-paused", false);  // paused: notes being coded finish, no new ones start
 function setPaused(on) { paused = on; local.set("tb-paused", on); pump(); }
 // offline: the coder (or its server) is off. Said once above the list; the notes wait and start by themselves when it's back.
@@ -1503,7 +1530,8 @@ async function checkCoder(byHand = false) {
   if (!offline) return;
   let back = false;
   try {
-    const r = await fetch(coderApi() + "/models", { headers: { Authorization: "Bearer " + coderKey() } });
+    const r = await fetch(coderApi() + "/models", { headers: { Authorization: "Bearer " + coderKey() }, signal: AbortSignal.timeout(CHECK_MS) });
+    if (r.ok) sizeCoder();
     back = r.ok ? ((await r.json()).data || []).some((m) => m.id === coderModel()) : [401, 403, 423].includes(r.status);  // a key problem is said by the note itself
   } catch { /* still not answering */ }
   if (!offline) return;
@@ -1532,13 +1560,13 @@ function pump() {
   // the OCR and the coder share one machine: no new scan is started while plenty of read notes wait for their codes,
   // so the two stay in step and finished notes arrive steadily
   const backlog = pdfs.filter((x) => x.state === "ready").length;
-  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil && backlog < AT_ONCE * 2) {
+  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil && backlog < atOnce() * 2) {
     const item = next("scan", (x) => x.auto && !x.failed && free(x));
     if (!item) break;
     item.state = "ocr"; item.msg = ""; ocrs++;
     readOne(item).finally(() => { ocrs--; pump(); });
   }
-  while (coding < AT_ONCE && codingReady() && !paused && !offline && now >= coderUntil) {
+  while (coding < atOnce() && codingReady() && !paused && !offline && now >= coderUntil) {
     const item = next("ready");
     if (!item) break;
     item.state = "coding"; item.msg = ""; coding++;
@@ -1556,7 +1584,7 @@ function ocrAway(msg, seconds) {
 /** How many scans to read at once: enough to keep the OCR server's own slots busy (its page limit, from its model list). */
 async function sizeOcr() {
   try {
-    const r = await fetch(ocrApi() + "/models", { headers: ocrAuth() ? { Authorization: "Bearer " + ocrAuth() } : {} });
+    const r = await fetch(ocrApi() + "/models", { headers: ocrAuth() ? { Authorization: "Bearer " + ocrAuth() } : {}, signal: AbortSignal.timeout(CHECK_MS) });
     const m = ((await r.json()).data || []).find((x) => x.id === settings.ocrModel);
     const seqs = +m?.max_num_seqs || 0;
     if (seqs) ocrDocs = Math.max(1, Math.min(6, Math.ceil(seqs / OCR_PAGES_AT_ONCE) + 1));
@@ -1578,7 +1606,16 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // the time left, from how many pages the OCR server read in the last hour
 const paceLog = [];
 function paceAdd(pages) { const now = Date.now(); paceLog.push([now, pages]); while (paceLog[0][0] < now - 3600e3) paceLog.shift(); }
+const codedLog = [];  // when each note got its codes, last half hour
+function codedAdd() { const now = Date.now(); codedLog.push(now); while (codedLog[0] < now - 1800e3) codedLog.shift(); }
+const span = (s) => s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(s < 36000 ? 1 : 0)} hours left`;
 function timeLeft() {
+  const now = Date.now();
+  while (codedLog.length && codedLog[0] < now - 1800e3) codedLog.shift();
+  if (codedLog.length >= 8 && now - codedLog[0] > 180e3) {
+    const todo = pdfs.filter((x) => ["queued", "reading", "ocr", "ready", "coding"].includes(x.state) || (x.state === "scan" && x.auto && !x.failed)).length;
+    return todo ? span(todo / (codedLog.length / ((now - codedLog[0]) / 1000))) : "";
+  }
   if (paceLog.length < 3) return "";
   const secs = (Date.now() - paceLog[0][0]) / 1000;
   if (secs < 180) return "";
@@ -1595,7 +1632,10 @@ async function askCoder(note, scope, setting, signal) {
   const r = await fetch(coderApi() + "/chat/completions", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + coderKey() },
-    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope !== "auto", metadata: scope !== "auto" }),
+    body: JSON.stringify({ model: coderModel(), messages: [{ role: "user", content: note }], setting, scope, predict: scope !== "auto",
+      // the medical details (labs, medicines, vitals...) are not asked for: they were three quarters of what the model
+      // wrote for a note, and are moving to their own plugin (HIDE). The codes are the same without them.
+      metadata: false }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -1639,6 +1679,7 @@ async function codeItem(item) {
     item.result = visit.result.scope === "both" ? visit.result : mergeResults(visit.result, (all || visit).result);
     item.model = visit.model; item.server = serverName(); item.setting = setting; item.ms = Math.round(performance.now() - t0);
     item.state = "coded";
+    codedAdd();
   } catch (err) {
     if (item.state !== "coding") return;  // removed while waiting
     if (err?.off || unreachable(err)) {  // the coder is off: this note waits with the rest
@@ -1871,6 +1912,11 @@ $("#folder-btn").onclick = pickFolder;
 // drawn at most every 150 ms: a long list redrawn on every page read would slow the page down
 let drawTimer = 0;
 function renderPdfs() { if (!drawTimer) drawTimer = setTimeout(() => { drawTimer = 0; drawPdfs(); }, 150); }
+/** Where the list starts on the page, in the page's own units (the page is shown at 80%), so it can reach the bottom of the screen. */
+function qTop(box) {
+  const z = +getComputedStyle(document.documentElement).zoom || 1;
+  box.style.setProperty("--q-top", Math.round((box.getBoundingClientRect().top + scrollY) / z) + "px");
+}
 const Q_PAGE = 50, Q_LONG = 30;  // a list longer than Q_LONG is shown in parts, Q_PAGE rows at a time
 const Q_VIEWS = [
   ["check", "Ready to check", (x) => x.state === "coded"],
@@ -1889,6 +1935,7 @@ function drawPdfs() {
   $("#ready-count").textContent = num(coded);
   box.hidden = !pdfs.length && !finishedCases.length;
   renderReviewEmpty();
+  if (!box.hidden && box.offsetParent) qTop(box);
   if (box.hidden) { box.innerHTML = ""; return; }
   const openMenu = $("details.menu[open]", box)?.dataset.menu;  // a menu stays open while the list is redrawn
   const scans = pdfs.filter((x) => x.state === "scan" && !x.auto && hasOriginal(x));
@@ -1990,13 +2037,27 @@ const queueStore = (() => {
     };
     r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
   });
-  const run = async (store, mode, fn) => { const d = await open(); return new Promise((ok, bad) => { const t = d.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q?.result); t.onerror = () => bad(t.error); }); };
+  const run = async (store, mode, fn) => { const d = await open(); return new Promise((ok, bad) => { const t = d.transaction(store, mode, mode === "readwrite" ? { durability: "strict" } : undefined), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q?.result); t.onerror = () => bad(t.error); }); };
   return {
     get: (k) => run("kv", "readonly", (st) => st.get(k)), set: (k, v) => run("kv", "readwrite", (st) => st.put(v, k)), del: (k) => run("kv", "readwrite", (st) => st.delete(k)),
     items: () => run("items", "readonly", (st) => st.getAll()),
     write: (puts, dels) => run("items", "readwrite", (st) => { puts.forEach((x) => st.put(x)); dels.forEach((id) => st.delete(id)); return null; }),
   };
 })();
+// "strict": a save is on the disk before it counts as done, so a power cut can lose the last half second, not the list
+/** A saved document as it should be, or put back to the step it can be done again from (a record damaged by a power
+    cut: codes missing or unreadable, a read note without its text). null: nothing of it can be used. */
+function sound(x) {
+  if (!x || typeof x !== "object" || !Number.isFinite(x.id) || typeof x.name !== "string" || typeof x.state !== "string") return null;
+  const folder = x.src === "folder", text = typeof x.text === "string" && x.text.trim() ? x.text : "";
+  const redo = () => folder && !text ? { ...x, state: x.kind === "scan" && x.pages ? "scan" : "queued", text: "", result: null, msg: "", failed: false, _redone: true }
+    : text ? { ...x, state: "ready", result: null, msg: "", _redone: true } : null;
+  const okResult = x.result && typeof x.result === "object" && Array.isArray(x.result.codes);
+  if (["coded", "done"].includes(x.state)) return okResult && text ? x : redo();
+  if (["ready", "coding", "held", "failed"].includes(x.state)) return text ? x : redo();
+  if (["queued", "reading", "scan", "ocr", "error"].includes(x.state)) return folder || text ? x : null;
+  return redo();  // a step this bench doesn't know
+}
 let queueLoaded = false, queueTimer = null;
 const savedSig = new Map();  // what each document looked like when it was last saved, so only changed ones are written
 const keepIt = (x) => (x.src === "folder" ? x.state !== "removed" : !!x.text);
@@ -3418,15 +3479,25 @@ async function copySummary() {
 }
 
 // ---------------------------------------------------------------- start
+addEventListener("resize", () => { const b = $("#pdf-q"); if (b && !b.hidden && b.offsetParent) qTop(b); });
 
 renderConn();
 refreshCount();
 if (cur) renderResult();
-Promise.all([queueStore.items().catch(() => []), queueStore.get("queue").catch(() => null), queueStore.get("sheets").catch(() => null),
+let storeBroken = false;
+Promise.all([queueStore.items().catch(() => { storeBroken = true; return []; }), queueStore.get("queue").catch(() => null), queueStore.get("sheets").catch(() => null),
              queueStore.get("roots").catch(() => null)]).then(([items, saved, savedSheets, savedRoots]) => {
   const migrate = !items?.length && !!saved?.pdfs?.length;  // bench 1.10 and earlier kept the list as one record
   const back = { coding: "ready", ocr: "scan" };
+  let redone = 0, lost = 0;
+  const fixed = new Set(), gone = [];  // put right here: saved again as they are now; no use: taken out of the saved list
   const old = (migrate ? saved.pdfs : items || [])
+    .map((x) => {
+      const y = sound(x);
+      if (!y) { lost++; if (x && (typeof x.id === "number" || typeof x.id === "string")) gone.push(x.id); }
+      else if (y._redone) { redone++; delete y._redone; fixed.add(y.id); }
+      return y;
+    }).filter(Boolean)
     .filter((x) => x.src === "folder" ? x.state !== "removed" : x.text && ["ready", "coding", "coded", "done", "failed", "held"].includes(x.state))
     .map((x) => ({ ...x, state: x.state === "reading" ? "queued" : back[x.state] || x.state }))
     .map((x) => x.state === "failed" && (x.msg === OFFLINE || x.msg === UNREACHABLE || /starting up|server is busy/.test(x.msg || "")) ? { ...x, state: "ready", msg: "" } : x)
@@ -3435,13 +3506,22 @@ Promise.all([queueStore.items().catch(() => []), queueStore.get("queue").catch((
   roots = savedRoots || {};
   const top = old.reduce((m, x) => Math.max(m, x.id), 0);
   pdfs.forEach((x) => { x.id += top; });  // anything added in the first instant keeps a distinct number
-  if (!migrate) old.forEach((x) => savedSig.set(x.id, sigOf(x)));
+  if (!migrate) old.forEach((x) => { if (!fixed.has(x.id)) savedSig.set(x.id, sigOf(x)); });
+  if (gone.length) queueStore.write([], gone).catch(() => {});
   pdfs = [...old, ...pdfs];
   pdfNext = pdfs.reduce((m, x) => Math.max(m, x.id), 0) + 1;
   pdfOpen = cur && !cur.saved && pdfs.some((x) => x.id === cur.pdfItem) ? cur.pdfItem : null;
   queueLoaded = true;
+  if (storeBroken) toast("This browser couldn't open your saved list. Close the other tabs of this page and reload; if the list is still empty, add the folder again.", "err");
   if (migrate) queueStore.del("queue").catch(() => {});
   local.del("tb-queue"); local.del("tb-sheets");
+  // said once, so it's plain that the work carried on from where it stopped
+  const todo = pdfs.filter((x) => ["queued", "ready"].includes(x.state) || (x.state === "scan" && x.auto && !x.failed)).length;
+  const have = pdfs.filter((x) => x.result).length;
+  if (redone || lost) toast(`Picked up where it stopped: ${num(have)} note${have === 1 ? "" : "s"} kept with their codes. ${num(redone + lost)} ${redone + lost === 1 ? "was" : "were"} damaged when the computer went off${redone ? " and will be done again" : ""}${lost ? `; ${num(lost)} could not be recovered: add ${lost === 1 ? "it" : "them"} again` : ""}.`, "", 20000);
+  else if (todo && have && !paused) toast(`Picked up where it stopped: ${num(have)} note${have === 1 ? "" : "s"} kept with their codes, ${num(todo)} still to do.`, "", 20000);
+  if (pdfs.length) navigator.storage?.persist?.().catch(() => {});  // ask the browser never to clear the list to free space
+  if (codingReady()) sizeCoder();
   if (cur) renderResult();
   if (scanReady() && pdfs.some((x) => x.src === "folder")) sizeOcr();
   pump();

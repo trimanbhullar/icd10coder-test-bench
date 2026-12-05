@@ -815,7 +815,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.17.0", build: "5c52836eff26" };
+const APP = { version: "1.17.1", build: "b7614649b8e8" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1473,7 +1473,7 @@ async function ocrRead(item) {
   try {
     const chandra = /chandra/i.test(settings.ocrModel), pages = new Array(src.count);
     let done = 0, cut = 0;
-    await pool(Array.from({ length: src.count }, (_, i) => i + 1), OCR_PAGES_AT_ONCE, async (n) => {
+    await pagePool(item, src.count, async (n) => {
       if (item.abort.signal.aborted) throw new DOMException("cancelled", "AbortError");
       const got = await ocrPage(await src.draw(n), item);
       if (got.cut) cut++;
@@ -1483,6 +1483,25 @@ async function ocrRead(item) {
     item.pages = src.count; item.ocrCut = cut;
     return pages.map((t, i) => `=== Page ${i + 1} ===\n${t}`).join("\n\n");
   } finally { await src.done(); }
+}
+
+// Pages being read, across every scan: the OCR server's share is pageSlots() pages at a time, split evenly between the
+// scans being read. A scan reading alone (the last of a list, or one long chart) gets all of it, not just its own few.
+let pagesBusy = 0, pageWaiters = [];
+const pageSlots = () => ocrDocs * OCR_PAGES_AT_ONCE;
+function freePages() { const w = pageWaiters; pageWaiters = []; for (const f of w) f(); }
+async function pagePool(item, count, work) {
+  let nextPage = 1, mine = 0;
+  const worker = async () => {
+    while (nextPage <= count) {
+      const cap = Math.max(OCR_PAGES_AT_ONCE, Math.ceil(pageSlots() / Math.max(1, ocrs)));
+      if (mine >= cap || pagesBusy >= pageSlots()) { await new Promise((r) => pageWaiters.push(r)); continue; }
+      const n = nextPage++;
+      mine++; pagesBusy++;
+      try { await work(n); } finally { mine--; pagesBusy--; freePages(); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(count, pageSlots()) }, worker));
 }
 
 // At most `limit` at a time, for reading 20-30 files without tripping rate limits or freezing the page.
@@ -1565,7 +1584,7 @@ function pump() {
     const item = next("scan", (x) => x.auto && !x.failed && free(x));
     if (!item) break;
     item.state = "ocr"; item.msg = ""; ocrs++;
-    readOne(item).finally(() => { ocrs--; pump(); });
+    readOne(item).finally(() => { ocrs--; freePages(); pump(); });
   }
   while (coding < atOnce() && codingReady() && !paused && !offline && now >= coderUntil) {
     const item = next("ready");

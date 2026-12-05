@@ -759,6 +759,7 @@
     <div class="dlg-body">
       <label class="field">Your name<input type="text" id="s-name" autocomplete="name" placeholder="Your name"><small>Shown on your results.</small></label>
       <label class="field">Type of notes<select id="s-setting"><option value="outpatient">Office visits (the usual choice)</option><option value="inpatient">Hospital stays</option></select></label>
+      <label class="field">Order of work<select id="s-order"><option value="together">Read and code side by side (the usual choice)</option><option value="read-first">Read every scan first, then code</option></select><small>Read first is for one computer that holds one model at a time: load the OCR model and every scan is read, then load the coding model and the notes get their codes by themselves.</small></label>
 
       <section class="sec">
         <div class="sec-head"><h3>ICD-10 Coder</h3><span class="pill" id="st-code"></span></div>
@@ -814,7 +815,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.16.0", build: "3c41f362624d" };
+const APP = { version: "1.17.0", build: "5c52836eff26" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -894,7 +895,7 @@ const db = (() => {
 // one coding server and one OCR server, each just an address, a key and a model
 const saved = local.get("tb-settings", {});
 // two services, each on when its address is filled in: the ICD-10 Coder and the OCR (which may be the same machine)
-let settings = { name: "", coderUrl: "", coderKey: "", coderModel: MODEL, ocrUrl: "", ocrKey: "", ocrModel: "", setting: "outpatient", ...saved };
+let settings = { name: "", coderUrl: "", coderKey: "", coderModel: MODEL, ocrUrl: "", ocrKey: "", ocrModel: "", setting: "outpatient", order: "together", ...saved };
 if (!("coderUrl" in saved) && Object.keys(saved).length) {  // settings saved by 1.6.0 or earlier
   const gw = saved.server === "gateway";
   settings.coderUrl = gw ? saved.gwUrl || "" : saved.key ? saved.api || DEFAULT_API : "";
@@ -914,6 +915,7 @@ const ocrApi = () => settings.ocrUrl;
 const ocrAuth = () => settings.ocrKey;
 const scanReady = () => !!(ocrApi() && settings.ocrModel);
 const readerName = () => "OCR";
+const readFirst = () => settings.order === "read-first";  // every scan read before coding: one model at a time on one computer
 function renderConn() {
   const ok = codingReady();
   $("#conn-pill").className = "pill " + (ok ? "good" : "warn");
@@ -921,7 +923,7 @@ function renderConn() {
   $("#welcome").hidden = ok;
 }
 function openSettings() {
-  $("#s-name").value = settings.name; $("#s-setting").value = settings.setting || "outpatient";
+  $("#s-name").value = settings.name; $("#s-setting").value = settings.setting || "outpatient"; $("#s-order").value = settings.order || "together";
   $("#s-coder-url").value = coderApi(); $("#s-coder-key").value = settings.coderKey || "";
   $("#s-ocr-url").value = settings.ocrUrl || ""; $("#s-ocr-key").value = settings.ocrKey || "";
   for (const id of ["s-coder-result", "s-ocr-result"]) say($("#" + id), "");
@@ -1073,7 +1075,7 @@ $("#open-settings").onclick = openSettings;
 document.addEventListener("click", (e) => { if (e.target.closest("[data-open-settings]")) openSettings(); });
 $("#settings-dlg").addEventListener("close", () => {
   if ($("#settings-dlg").returnValue !== "save") return;
-  settings = { name: $("#s-name").value.trim(), setting: $("#s-setting").value,
+  settings = { name: $("#s-name").value.trim(), setting: $("#s-setting").value, order: $("#s-order").value,
     coderUrl: normUrl($("#s-coder-url").value), coderKey: $("#s-coder-key").value.trim(), coderModel: $("#s-coder-model").value || MODEL,
     ocrUrl: normUrl($("#s-ocr-url").value), ocrKey: $("#s-ocr-key").value.trim(), ocrModel: $("#s-ocr-model").value };
   local.set("tb-settings", settings);
@@ -1513,6 +1515,12 @@ function setPaused(on) { paused = on; local.set("tb-paused", on); pump(); }
 const STARTING = "The ICD-10 Coder is starting up. Your notes will get their codes by themselves in a minute or two.";
 const OFF_LINE = "The ICD-10 Coder is offline. Please contact Triman to have it started. Your notes will get their codes by themselves once it's back.";
 let offline = "", offTimer = 0;
+/** Read first, with the coding model not loaded yet: what to do, by whether scans are still being read. */
+function readFirstMsg() {
+  const reading = pdfs.some((x) => ["queued", "reading", "ocr"].includes(x.state) || (x.state === "scan" && x.auto && !x.failed));
+  return reading ? "Reading every scan first. When they're all read, load the ICD-10 coding model; the notes then get their codes by themselves."
+    : "Every scan is read. Load the ICD-10 coding model now; the notes get their codes by themselves.";
+}
 function setOffline(msg) {
   offline = msg;
   clearTimeout(offTimer);
@@ -1551,9 +1559,9 @@ function pump() {
     localRead(item).finally(() => { reads--; pump(); });
   }
   // the OCR and the coder share one machine: no new scan is started while plenty of read notes wait for their codes,
-  // so the two stay in step and finished notes arrive steadily
+  // so the two stay in step and finished notes arrive steadily. Read first: every scan is read, however many wait.
   const backlog = pdfs.filter((x) => x.state === "ready").length;
-  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil && backlog < atOnce() * 2) {
+  while (ocrs < ocrDocs && scanReady() && !paused && !ocrHold && now >= ocrUntil && (readFirst() || backlog < atOnce() * 2)) {
     const item = next("scan", (x) => x.auto && !x.failed && free(x));
     if (!item) break;
     item.state = "ocr"; item.msg = ""; ocrs++;
@@ -1938,7 +1946,7 @@ function drawPdfs() {
   const have = pdfs.filter((x) => x.result).length, problems = pdfs.filter(isProblem).length, done = pdfs.filter((x) => x.state === "done").length;
   const pill = { queued: `<span class="pill">${paused ? "Paused" : "Waiting its turn"}</span>`, reading: `<span class="pill">Opening…</span>`,
                  scan: `<span class="pill warn">Scanned: needs reading</span>`, ocr: `<span class="pill accent"><span class="spinner"></span>Reading…</span>`,
-                 ready: `<span class="pill">${paused ? "Paused" : offline ? "Waiting for the coder" : "Waiting its turn"}</span>`, coding: `<span class="pill accent"><span class="spinner"></span>Getting codes…</span>`,
+                 ready: `<span class="pill">${paused ? "Paused" : offline ? (readFirst() ? "Read, codes later" : "Waiting for the coder") : "Waiting its turn"}</span>`, coding: `<span class="pill accent"><span class="spinner"></span>Getting codes…</span>`,
                  held: `<span class="pill">Stopped</span>`,
                  coded: `<span class="pill good">Ready to check</span>`, done: `<span class="pill">✓ Finished</span>`,
                  error: `<span class="pill warn">Can't read</span>`, failed: `<span class="pill warn">No codes yet</span>` };
@@ -1956,7 +1964,7 @@ function drawPdfs() {
     return at < 0 ? esc(x.name) : `<span class="path">${esc(x.name.slice(0, at + 1))}</span>${esc(x.name.slice(at + 1))}`;
   };
   const waitsTurn = (x) => x.state === "queued" || x.state === "ready" || (x.state === "scan" && x.auto && !x.failed);
-  const status = pdfs.length ? `${num(have)} of ${num(pdfs.length)} have codes · ${num(done)} checked${working ? (paused ? " · <b>Paused</b>" : offline ? " · waiting for the coder" : " · working…") : ""}${left ? " · " + left : ""}`
+  const status = pdfs.length ? `${num(have)} of ${num(pdfs.length)} have codes · ${num(done)} checked${working ? (paused ? " · <b>Paused</b>" : offline ? (readFirst() ? " · reading scans first" : " · waiting for the coder") : " · working…") : ""}${left ? " · " + left : ""}`
     : `${num(finishedCases.length)} finished note${finishedCases.length === 1 ? "" : "s"}`;
   const more = [
     working && !folderWork ? '<button type="button" data-q-cancel>Stop getting codes</button>' : "",
@@ -1982,7 +1990,7 @@ function drawPdfs() {
     ${lockedRoots.map((r) => `<div class="pdf-row off" role="alert"><span class="msg">Your list has documents from the folder “${esc(r)}” still to read. Let the bench see that folder again to carry on.</span><button class="btn sm primary" type="button" data-q-access="${esc(r)}">Carry on with “${esc(r)}”</button></div>`).join("")}
     ${ocrHold && working ? `<div class="pdf-row off" role="alert"><span class="msg">Reading scans has stopped: ${esc(ocrHold)}</span><button class="btn sm" type="button" data-open-settings>Open Settings</button></div>` : ""}
     ${ocrWait && working && !ocrHold ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(ocrWait)} The scans wait, and the bench tries again by itself in a minute or so. Nothing is lost.</span></div>` : ""}
-    ${offline && working ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(offline)}</span><button class="btn sm" type="button" data-q-recheck>Check again</button></div>` : ""}
+    ${offline && working ? `<div class="pdf-row off" role="alert"><span class="msg">${esc(readFirst() ? readFirstMsg() : offline)}</span><button class="btn sm" type="button" data-q-recheck>Check again</button></div>` : ""}
     ${waiting && !codingReady() ? `<div class="pdf-row"><span class="msg">Set up the ICD-10 Coder in Settings to get the codes for these notes.</span><button class="btn sm soft" type="button" data-open-settings>Open Settings</button></div>` : ""}
     ${scans.length ? `<div class="pdf-row"><span class="msg">${num(scans.length)} scan${scans.length === 1 ? " needs" : "s need"} reading. Reading sends the pages, as pictures, to the OCR server${settings.ocrModel ? ` (${esc(settings.ocrModel)})` : ""}; nothing is sent until you press the button.</span>${scanReady() ? `<button class="btn sm soft" type="button" data-pdf-all>Read ${scans.length === 1 ? "it" : "them"}</button>` : '<button class="btn sm soft" type="button" data-open-settings>Set up OCR in Settings</button>'}</div>` : ""}
     ${working && long ? `<div class="pdf-row"><span class="msg">Keep this tab open while the documents are worked on. You can check each note as soon as it's ready.</span></div>` : ""}

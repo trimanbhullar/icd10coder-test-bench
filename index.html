@@ -815,7 +815,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.17.1", build: "b7614649b8e8" };
+const APP = { version: "1.17.2", build: "30bdde96ddc3" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1682,7 +1682,10 @@ function mergeResults(visit, all) {
 
 async function codeItem(item) {
   const abort = item.abort = new AbortController(), t0 = performance.now();
-  const limit = setTimeout(() => abort.abort("timeout"), 15 * 60 * 1000);
+  // a long note takes the coder longer: 15 minutes, and 10 more for every 100,000 characters (an 800-page chart is
+  // about 2.5 hours), at most 4 hours. Giving up drops the note's work on the coder too (gateway 1.13.71, coder 1.0.15).
+  const waitMin = Math.min(240, 15 + Math.ceil((item.text || "").length / 100_000) * 10);
+  const limit = setTimeout(() => abort.abort("timeout"), waitMin * 60 * 1000);
   const setting = settings.setting || "outpatient";
   try {
     // a hospital stay is always coded from the whole note, so it has one part. An office visit is asked for once
@@ -1716,7 +1719,7 @@ async function codeItem(item) {
       return;
     }
     item.state = "failed";
-    item.msg = err?.name === "AbortError" || err === "timeout" ? "No answer after 15 minutes. Try again later."
+    item.msg = err?.name === "AbortError" || err === "timeout" ? `No answer after ${waitMin >= 120 ? `${+(waitMin / 60).toFixed(1)} hours` : `${waitMin} minutes`}. Try again later.`
       : unreachable(err) ? UNREACHABLE
       : err instanceof SyntaxError ? "The server's answer couldn't be read. Try again; if it keeps happening, tell Triman."
       : err.message;

@@ -815,7 +815,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.17.2", build: "30bdde96ddc3" };
+const APP = { version: "1.17.3", build: "d277f9c57421" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1684,7 +1684,9 @@ async function codeItem(item) {
   const abort = item.abort = new AbortController(), t0 = performance.now();
   // a long note takes the coder longer: 15 minutes, and 10 more for every 100,000 characters (an 800-page chart is
   // about 2.5 hours), at most 4 hours. Giving up drops the note's work on the coder too (gateway 1.13.71, coder 1.0.15).
-  const waitMin = Math.min(240, 15 + Math.ceil((item.text || "").length / 100_000) * 10);
+  // the coder drops a note once its request is given up, so waiting long costs nothing; a fixed limit by length gave
+  // up on mid-size notes queued behind an 800-page chart
+  const waitMin = 240;
   const limit = setTimeout(() => abort.abort("timeout"), waitMin * 60 * 1000);
   const setting = settings.setting || "outpatient";
   try {
@@ -2913,6 +2915,37 @@ function findPiece(text, piece) {
   while (end < text.length && /[)\]]/.test(text[end]) && open(text.slice(m.index, end)) > 0) end++;  // "(ICD-10: J02.9)"
   return { start: m.index, end };
 }
+// The quote isn't word for word in the note (the coder rephrased or joined lines): the note's line, or two lines in a
+// row, sharing most of its words, rare words (codes, diagnoses) counting more than common ones. Null if no line shares
+// at least 40% of the quote's weight.
+function nearestPiece(text, piece) {
+  const tok = (s) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*/gu) || []).filter((w) => w.length > 2 || /\d/.test(w)));
+  const want = tok(piece);
+  if (!want.size) return null;
+  const lines = [];
+  for (let at = 0; at <= text.length;) {
+    const nl = text.indexOf("\n", at), end = nl < 0 ? text.length : nl;
+    lines.push({ start: at, end, w: tok(text.slice(at, end)) });
+    at = end + 1;
+  }
+  const df = new Map();
+  for (const l of lines) for (const w of l.w) if (want.has(w)) df.set(w, (df.get(w) || 0) + 1);
+  const weight = (w) => df.has(w) ? 1 / Math.log2(1 + df.get(w)) : 0;
+  const total = [...want].reduce((a, w) => a + (df.has(w) ? weight(w) : 1), 0);
+  let best = null;
+  for (let i = 0; i < lines.length; i++) {
+    for (const j of [i, i + 1]) {
+      if (j >= lines.length || (j > i && !lines[j].w.size)) continue;
+      let score = 0;
+      for (const w of want) if (lines[i].w.has(w) || lines[j].w.has(w)) score += weight(w);
+      if (j > i) score -= 0.01;  // one line beats two with the same words
+      if (!best || score > best.score) best = { score, start: lines[i].start, end: lines[j].end };
+    }
+  }
+  if (!best || best.score < total * 0.4) return null;
+  while (best.start < best.end && /\s/.test(text[best.start])) best.start++;
+  return { start: best.start, end: best.end, near: true };
+}
 // where each of the note's sections starts, in document order, for naming the part of the note a quote is in
 function sectionStarts() {
   const text = cur.note, out = [];
@@ -2997,7 +3030,11 @@ function showInNote(quote) {
     const m = findPiece(text, part);
     if (m && !found.some((f) => m.start < f.end && f.start < m.end)) found.push(m);
   }
-  if (!found.length) { toast("These exact words aren't in the note. Please check this code with extra care.", "err"); return; }
+  if (!found.length) {  // not word for word: show the closest part of the note instead
+    const m = nearestPiece(text, quote);
+    if (!m) { toast("Nothing in the note is close to these words. Please check this code with extra care.", "err"); return; }
+    found.push(m);  // the card already says it's not word for word
+  }
   found.sort((a, b) => a.start - b.start);
   view.innerHTML = noteHtml(text, found);
   const mark = $("mark", view);

@@ -815,7 +815,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.17.3", build: "d277f9c57421" };
+const APP = { version: "1.17.4", build: "6a46fd23a64a" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -1786,6 +1786,20 @@ async function localRead(item) {
   pump();
 }
 
+// The documents in the list by file name (lowercase, without its folders), so the same document added another way
+// (its folder after its files, or its files after its folder) isn't read and coded twice. Excel rows, pasted notes
+// and review files are left out: they aren't files of a folder.
+function inList() {
+  const m = new Map();
+  for (const x of pdfs) {
+    if (x.state === "removed" || x.sheet || x.src === "review" || x.via === "pasted") continue;
+    const n = (x.name || "").split("/").pop().toLowerCase();
+    if (n) (m.get(n) || m.set(n, []).get(n)).push(x);
+  }
+  return m;
+}
+// the same name, and the same size where both sizes are known (lists saved before bench 1.17.4 have no sizes)
+const sameDoc = (known, name, size) => !!known.get(name.split("/").pop().toLowerCase())?.some((x) => x.size == null || size == null || x.size === size);
 function addPdfs(files) {
   const kind = (f) => fileKind(f.name, f.type);
   const isReview = (f) => /\.icd10review$/i.test(f.name);
@@ -1796,7 +1810,9 @@ function addPdfs(files) {
   files = [...files].filter((f) => kind(f) !== "sheet");
   const skipped = files.length - add.length;
   if (skipped) toast(`Skipped ${skipped} file${skipped === 1 ? "" : "s"}: only PDF, fax (TIFF), picture, text and Excel files can be added.`, "err");
-  const items = add.map((file) => ({ id: pdfNext++, file, kind: kind(file), name: file.name, state: "reading", msg: "", text: "", via: "" }));
+  const known = inList(), fresh = add.filter((f) => !sameDoc(known, f.name, f.size));
+  if (fresh.length < add.length) toast(`${num(add.length - fresh.length)} of these ${add.length - fresh.length === 1 ? "is" : "are"} already in your list, so ${add.length - fresh.length === 1 ? "it isn't" : "they aren't"} read and coded again.`);
+  const items = fresh.map((file) => ({ id: pdfNext++, file, kind: kind(file), name: file.name, size: file.size, state: "reading", msg: "", text: "", via: "" }));
   pdfs.push(...items);
   renderPdfs();
   if (items.length && !codingReady()) openSettings();
@@ -1847,15 +1863,18 @@ async function fileOf(item) {
   }
   if (item.src !== "folder") throw new Error("This file is gone; add it again.");
   const mem = memFiles.get(item.key);
-  if (mem) return mem;
+  if (mem) { item.size ??= mem.size; return mem; }
   const dir = roots[item.root];
   if (!dir || (await dir.queryPermission({ mode: "read" }).catch(() => "denied")) !== "granted") throw Object.assign(new Error("access"), { access: item.root });
   const parts = item.name.split("/");
+  let file;
   try {
     let d = dir;
     for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p);
-    return await (await d.getFileHandle(parts.at(-1))).getFile();
+    file = await (await d.getFileHandle(parts.at(-1))).getFile();
   } catch { throw new Error("missing"); }
+  item.size ??= file.size;  // so the same document added again as a file is known by its size too
+  return file;
 }
 const num = (n) => n.toLocaleString();
 async function pickFolder() {
@@ -1869,13 +1888,13 @@ async function pickFolder() {
   try { dir = await showDirectoryPicker({ id: "icd10-documents", mode: "read" }); }
   catch (err) { if (err?.name !== "AbortError") $("#folder-input").click(); return; }
   toast(`Looking through ${dir.name} and its subfolders…`);
-  const found = [];
+  const found = [], handles = new Map();
   let other = 0;
   const walk = async (d, at) => {
     for await (const [name, h] of d.entries()) {
       if (name.startsWith(".")) continue;
       if (h.kind === "directory") await walk(h, at + name + "/");
-      else if (FOLDER_KINDS.includes(fileKind(name))) found.push(at + name);
+      else if (FOLDER_KINDS.includes(fileKind(name))) { found.push(at + name); handles.set(at + name, h); }
       else other++;
     }
   };
@@ -1886,7 +1905,7 @@ async function pickFolder() {
   roots[root] = dir;
   queueStore.set("roots", roots).catch(() => {});
   locked.delete(root);
-  addFolder(root, found, other);
+  addFolder(root, found, other, async (path) => (await handles.get(path)?.getFile().catch(() => null))?.size);
 }
 // other browsers: the folder's files, chosen again after each reload
 $("#folder-input").onchange = (e) => {
@@ -1901,11 +1920,23 @@ $("#folder-input").onchange = (e) => {
     if (FOLDER_KINDS.includes(fileKind(f.name, f.type))) { memFiles.set(root + "/" + path, f); found.push(path); } else other++;
   }
   locked.delete(root);
-  addFolder(root, found, other);
+  addFolder(root, found, other, async (path) => memFiles.get(root + "/" + path)?.size);
 };
-async function addFolder(root, found, other) {
+async function addFolder(root, found, other, sizeOf = async () => undefined) {
   const have = new Set(pdfs.filter((x) => x.src === "folder").map((x) => x.key));
-  const fresh = found.filter((p) => !have.has(root + "/" + p)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  // the folder's documents already in the list: added from this folder before, or as files (Choose files, dropped in)
+  const listed = inList(), fresh = [], sizes = new Map();
+  for (const p of found) {
+    if (have.has(root + "/" + p)) continue;
+    const name = p.split("/").pop().toLowerCase();
+    if (listed.has(name)) {  // only these are opened, for their size: a folder of thousands is looked through quickly
+      const size = await sizeOf(p);
+      if (sameDoc(listed, name, size)) continue;
+      sizes.set(p, size);
+    }
+    fresh.push(p);
+  }
+  fresh.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
   const known = found.length - fresh.length;
   if (!fresh.length) {
     toast(found.length ? `All ${num(found.length)} documents in ${root} are already in your list, so the bench carries on with them.` : `${root} has no PDF, fax, picture or text files.`, found.length ? "" : "err");
@@ -1918,7 +1949,7 @@ async function addFolder(root, found, other) {
     + "Keep this tab open: if it's closed, the work stops, and it carries on from where it was when you open the page again.",
     `Start all ${num(fresh.length)}`);
   if (!ok) return;
-  for (const path of fresh) pdfs.push({ id: pdfNext++, src: "folder", root, key: root + "/" + path, name: path, kind: fileKind(path), state: "queued", auto: true, msg: "", text: "", via: "" });
+  for (const path of fresh) pdfs.push({ id: pdfNext++, src: "folder", root, key: root + "/" + path, name: path, kind: fileKind(path), size: sizes.get(path), state: "queued", auto: true, msg: "", text: "", via: "" });
   qView = "all"; qShow = Q_PAGE;
   sizeOcr();
   if (paused) setPaused(false); else pump();

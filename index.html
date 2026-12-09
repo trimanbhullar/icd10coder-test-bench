@@ -117,7 +117,6 @@
   .pill.warn { color: var(--warning); background: var(--warn-wash); }
   .pill.bad { color: var(--critical); background: var(--crit-wash); }
   .pill.accent { color: var(--accent); background: var(--accent-wash); }
-  .hcc-card li.not-counted b { color: var(--muted); font-weight: 500; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
   .dot.on { background: var(--good); } .dot.bad { background: var(--critical); }
   code, .mono { font-family: var(--mono); }
@@ -185,6 +184,16 @@
   .cc-code { font: 600 17px var(--mono); letter-spacing: .01em; }
   .cc-desc { color: var(--text); font-size: 14px; }
   .cc-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .cc-hcc { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
+  .hcc-tag { display: inline-flex; align-items: baseline; gap: 7px; font-size: 13px; padding: 4px 10px; border-radius: 8px; color: var(--accent);
+    background: var(--accent-wash); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); max-width: 100%; }
+  .hcc-tag b { font: 700 13.5px var(--mono); white-space: nowrap; }
+  .hcc-tag .hcc-m { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .8; white-space: nowrap; }
+  .hcc-tag .hcc-l { color: var(--text); }
+  .hcc-tag .hcc-why { font-size: 11.5px; color: var(--muted); font-style: italic; white-space: nowrap; }
+  .hcc-tag.off { color: var(--text-2); background: var(--surface-2); border-color: var(--border); }
+  .hcc-tag.off b { text-decoration: line-through; }
+  .hcc-tag.none { color: var(--muted); background: transparent; border: 1px dashed var(--border-strong); }
   .cc-body { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 12px 0 0 38px; font-size: 13.5px; }
   .cc-body dt { color: var(--muted); font-size: 12.5px; }
   .cc-body dd { margin: 0; color: var(--text-2); }
@@ -815,7 +824,7 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
-const APP = { version: "1.17.4", build: "6a46fd23a64a" };
+const APP = { version: "1.17.5", build: "c26988212c30" };
 const MODEL = "icd10-cm-coder";
 const OFFLINE = "The ICD-10 Coder service is currently offline. Please contact Triman to have it started, then try again.";
 // gateway/coder error codes that mean the coder itself is off, or the model it needs isn't the one being served
@@ -2704,28 +2713,6 @@ function hccWhy(model, h) {
   if (h.needs) return `Not counted: CMS counts it only beside heart failure (HCC ${h.needs.join(", ")}).`;
   return "";
 }
-function hccCard(codes, patient) {
-  const main = hccFound(codes, "v28", patient);
-  const row = (model) => (h) => `<li${h.counted ? "" : ' class="not-counted"'}><span class="pill${h.counted ? " accent" : ""}">${hccName(model)} ${h.hcc}</span><span class="grow"><b>${esc(h.label)}</b>
-      <span class="sub">from ${h.codes.map((k) => `${esc(k.code)}${k.part === "history" ? " (suggested)" : ""}${hccFrom(k.code) ? ` (provisional: new in FY2027, CMS hasn't mapped it yet; from ${esc(hccFrom(k.code).join(", "))})` : ""}${h.ageSex[k.code] ? ` (by the patient's age or sex: ${esc(h.ageSex[k.code])})` : ""}`).join(", ")}</span>
-      ${h.counted ? "" : `<div class="sub">${esc(hccWhy(model, h))}</div>`}</span></li>`;
-  const body = main === null ? '<div class="empty">The HCC list couldn\'t load. Reload the page to try again.</div>'
-    : main.length ? `<ul class="item-list">${main.map(row("v28")).join("")}</ul>`
-    : '<div class="empty">None of this note\'s codes map to an HCC.</div>';
-  const others = main === null ? "" : HCC_MODELS.slice(1).map(([m, name]) => {
-    const list = hccFound(codes, m, patient);
-    return `<h3>${name} (${list.length})</h3>${list.length ? `<ul class="item-list">${list.map(row(m)).join("")}</ul>` : '<div class="sub">None.</div>'}`;
-  }).join("");
-  return `<div class="hcc-card">
-      <div class="card-head"><h3 style="margin:0">HCC Codes Identified</h3>
-        <span class="sub">The CMS-HCC V28 categories (Medicare risk adjustment) that the codes above map to.
-          ${patient ? `Patient: ${[patient.age && (patient.age[0] === patient.age[1] ? `age ${patient.age[0]}` : `age ${patient.age[0]} or ${patient.age[1]}`), { 1: "male", 2: "female" }[patient.sex]].filter(Boolean).join(", ")} (from the ${patient.from === "request" ? "request" : "note"}), so CMS's age and sex rules apply.` : ""}</span>
-        <span class="right"><span class="pill">CMS-HCC V28</span></span></div>
-      ${body}
-      ${others ? `<details class="fold"><summary>Other HCC models</summary>${others}<p class="sub">From CMS's 2027 ICD-10 to HCC mapping. When two HCCs of one family appear, CMS counts only the more severe one; that is shown. CMS's age and sex rules, which move a few codes for some patients, apply only when the note gives the patient's age and sex.</p></details>` : ""}
-    </div>`;
-}
-
 let CODES = null;
 async function loadCodes() {
   if (CODES) return CODES;
@@ -2871,6 +2858,26 @@ const CONF_TEXT = { high: "The coder is sure", medium: "The coder is fairly sure
 const REASON_ASK = "Please tell us why. What in the note shows this?";
 const DETAILS_ASK = "The code is right. What is wrong with what's shown? For example: the diagnosis name is for another drug, or the words quoted from the note don't belong to this code.";
 const STATUS_TEXT = { suspected: "Uncertain in the note", history: "Past history", negated: "Note says no, or ruled out", family_history: "Family history" };
+// A code's HCCs under CMS-HCC V28 and V24, shown on its card (Adam checks HCCs first). Each model's HCCs come from all of
+// the note's codes together, so CMS's hierarchy shows: an HCC outranked by a more severe one of its family is "not counted".
+const CARD_HCC_MODELS = [["v28", "V28"], ["v24", "V24"]];
+let cardHcc = null;  // { v28: [...], v24: [...] } for the note on screen
+function cardHccFor(code) {
+  const res = cur.result;
+  if (!HCC) return null;
+  if (!cardHcc) {  // worked out once per drawing of the note (renderResult clears it)
+    const patient = hccPatient(res);
+    cardHcc = { ...Object.fromEntries(CARD_HCC_MODELS.map(([m]) => [m, hccFound(res.codes || [], m, patient) || []])) };
+  }
+  return CARD_HCC_MODELS.map(([m, name]) => ({ m, name, hits: cardHcc[m].filter((h) => h.codes.some((k) => k.code === code)) }));
+}
+function codeHcc(x) {
+  const models = cardHccFor(x.code);
+  if (!models) return '<div class="cc-hcc"><span class="hcc-tag none">HCC list didn\'t load: reload the page</span></div>';
+  const tag = ({ m, name, hits }) => hits.length ? hits.map((h) => `<span class="hcc-tag${h.counted ? "" : " off"}" title="${esc(h.counted ? `${HCC.models[m]?.name || name}: HCC ${h.hcc}, ${h.label}` : hccWhy(m, h))}"><span class="hcc-m">${name}</span><b>HCC ${esc(h.hcc)}</b><span class="hcc-l">${esc(h.label)}</span>${h.counted ? "" : '<span class="hcc-why">not counted</span>'}${hccFrom(x.code) ? '<span class="hcc-why">provisional</span>' : ""}</span>`).join("")
+    : `<span class="hcc-tag none"><span class="hcc-m">${name}</span>No HCC</span>`;
+  return `<div class="cc-hcc">${models.map(tag).join("")}</div>`;
+}
 function codeCard(x, i) {
   const r = cur.reviews[x.code] || {}, sug = x.part === "history";
   const v = r.verdict || "";
@@ -2891,7 +2898,7 @@ function codeCard(x, i) {
   ].join("");
   return `<article class="cc ${v ? "v-" + v : ""}" tabindex="-1" data-code="${esc(x.code)}" data-part="${sug ? "history" : "visit"}" ${x.needs_review ? "data-review" : ""}>
     <div class="cc-head"><span class="seq">${i + 1}</span>
-      <div class="cc-title"><div class="cc-code">${esc(x.code)}</div><div class="cc-desc">${esc(x.description)}</div><div class="cc-pills">${pills}</div></div></div>
+      <div class="cc-title"><div class="cc-code">${esc(x.code)}</div><div class="cc-desc">${esc(x.description)}</div>${codeHcc(x)}<div class="cc-pills">${pills}</div></div></div>
     <dl class="cc-body">${rows}</dl>
     <div class="cc-actions">
       <span class="seg verdict" role="group" aria-label="Is ${esc(x.code)} right?">
@@ -3078,6 +3085,7 @@ function sectionName(id) {
 }
 function renderResult() {
   const box = $("#result");
+  cardHcc = null;
   if (!cur) { box.hidden = true; delete box.dataset.id; $("#actionbar").hidden = true; renderJourney(); renderReviewEmpty(); return; }
   const fresh = box.dataset.id !== cur.id;  // cards rise in once per note, not on every redraw
   box.dataset.id = cur.id;
@@ -3134,11 +3142,9 @@ function renderResult() {
     <div class="card info-card">
       <div class="card-head"><h2>For information</h2><span class="sub">Nothing to check here.</span></div>
       <span class="seg info-tabs" role="group" aria-label="Show">
-        <button type="button" data-info="hcc">HCC codes</button>
         <button type="button" data-info="nc">Not coded (${nc.length + edges.length})</button>
         <button type="button" data-info="tech">Technical</button>
       </span>
-      <div data-info-panel="hcc">${hccCard(codes, hccPatient(res))}</div>
       <div data-info-panel="nc">
         <h3>Conditions the tool read but didn't code (${nc.length})</h3>
         <div>${nc.map((n) => `<div class="nc"><div><b>${esc(n.condition)}</b>${n.evidence ? `<span class="quote">${esc(n.evidence)}</span>` : ""}</div><div class="why">${esc(n.why)}</div></div>`).join("") || '<div class="sub">None.</div>'}</div>
@@ -3245,7 +3251,7 @@ function renderResult() {
   changed(false);
   renderJourney();
 }
-let activeCode = 0, infoTab = "hcc";
+let activeCode = 0, infoTab = "nc";
 function setActive(i, scroll = true) {
   const cards = $$("#result .cc[data-code]");
   if (!cards.length) return;
